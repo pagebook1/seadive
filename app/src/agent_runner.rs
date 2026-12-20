@@ -158,11 +158,23 @@ struct BrowserExecutor {
     chrome_navigation: bool,
     manage_tabs: bool,
     navigated: AtomicBool,
+    workbench: Mutex<Option<updraft_os::WorkbenchTab>>,
 }
 
 #[async_trait]
 impl Executor for BrowserExecutor {
     async fn run(&self, cmd: &Command, frame: &Frame) -> anyhow::Result<()> {
+        if matches!(cmd, Command::Open { app } if app.eq_ignore_ascii_case("Chrome Workbench")) {
+            let target = updraft_os::focus_workbench().await?;
+            *self.workbench.lock().unwrap() = Some(target);
+            return Ok(());
+        }
+        let bound = *self.workbench.lock().unwrap();
+        if let Some(tab) = bound {
+            if matches!(cmd, Command::Key { .. } | Command::Type { .. } | Command::Press { .. } | Command::Click { .. }) {
+                tab.verify().await?;
+            }
+        }
         if self.manage_tabs {
             if let Command::Key { combo } = cmd {
                 if crate::intent::creates_browser_surface(combo) {
@@ -780,6 +792,7 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                 }
                 AgentEvent::Started { .. }
                 | AgentEvent::Thinking { .. }
+                | AgentEvent::Clarifying(_)
                 | AgentEvent::Said(_)
                 | AgentEvent::Revised(_) => {}
             }
@@ -845,7 +858,9 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
         let mode = crate::intent::tab_mode(&trimmed);
         let in_page = crate::intent::page_interaction(&trimmed) && mode != TabMode::New;
         let chrome_navigation = browser.map_or_else(updraft_os::chrome_is_default, |b| b == "Google Chrome");
-        let needs_chrome = chrome_navigation && mode != TabMode::New
+        // Let the planner read the source screen before switching tabs.
+        let needs_chrome = !updraft_brain::workbench_request(&trimmed)
+            && chrome_navigation && mode != TabMode::New
             && (browser.is_some() || updraft_protocol::youtube_research(&trimmed));
         let focused = needs_chrome && !stop_token.is_cancelled()
             && tokio::task::spawn_blocking(updraft_os::focus_existing_chrome)
@@ -860,6 +875,7 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                 chrome_navigation,
                 manage_tabs: chrome_navigation && (browser.is_some() || updraft_protocol::youtube_research(&trimmed)),
                 navigated: AtomicBool::new(false),
+                workbench: Mutex::new(None),
             },
             arm: mouse_arm.clone(),
         });
@@ -880,7 +896,8 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
             mouse_arm,
         });
 
-        let agent = Agent::new(cfg, screen, exec, gate);
+        let agent = Agent::new(cfg, screen, exec, gate)
+            .with_live_listener(app_run.state::<AppState>().voice.live_token());
         let run_result = if needs_chrome && (in_page || mode == TabMode::Current)
             && !focused && !stop_token.is_cancelled() {
             let error = "Bring the Chrome page you want to use to the front and try again.";

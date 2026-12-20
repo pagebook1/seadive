@@ -446,3 +446,95 @@ async fn missing_age_can_be_corrected_before_leaving_a_video() {
     assert_eq!(review.titles, ["dam | lake"]);
     assert!(review.feedback.is_empty());
 }
+
+#[tokio::test]
+async fn live_answer_stays_with_the_original_request_and_screen() {
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec![r#"ask "Which command should I run?""#.into()]),
+        FakeTurn::Lines(vec![r#"open "Chrome Workbench""#.into()]),
+        FakeTurn::Lines(vec![r#"type "echo ready""#.into(), "key return".into()]),
+        FakeTurn::Lines(vec![r#"done "Output ready""#.into()]),
+    ]));
+    let agent = Agent::with_runner(AgentConfig::default(), Arc::new(FakeScreen),
+        Arc::new(FakeExecutor::new()), Arc::new(FakeGate::new(true)), runner.clone())
+        .with_live_listener(Some(CancellationToken::new()));
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (input, updates) = mpsc::unbounded_channel();
+    let response = async {
+        while let Some(event) = rx.recv().await {
+            if let AgentEvent::Clarifying(_) = event {
+                input.send("The selected one in Chrome Workbench".into()).unwrap();
+                return;
+            }
+        }
+        panic!("expected a question");
+    };
+    let (result, _) = tokio::join!(agent.run_with_updates("Run this command", tx, CancellationToken::new(), updates), response);
+    assert!(result.is_ok());
+    let seen = runner.seen();
+    assert_eq!(seen.len(), 4);
+    assert!(seen[1].message_text.contains("Run this command"));
+    assert!(seen[1].message_text.contains("Which command should I run?"));
+    assert!(seen[1].user_update.as_ref().unwrap().contains("selected one"));
+    assert!(seen[2].message_text.contains("Chrome Workbench"));
+}
+
+#[tokio::test]
+async fn repeated_wait_batches_are_bounded() {
+    let runner = Arc::new(FakeTurnRunner::new((0..6).map(|_| FakeTurn::Lines(vec!["wait 1".into(); 8])).collect()));
+    let agent = Agent::with_runner(AgentConfig::default(), Arc::new(FakeScreen),
+        Arc::new(FakeExecutor::new()), Arc::new(FakeGate::new(true)), runner.clone());
+    let (tx, rx) = mpsc::unbounded_channel();
+    assert!(agent.run("Check this screen", tx, CancellationToken::new()).await.is_err());
+    assert_eq!(runner.seen().len(), 4);
+    assert_eq!(drain_events(rx).iter().filter(|event| matches!(event, AgentEvent::Step { status: StepStatus::Done, .. })).count(), 3);
+}
+
+#[tokio::test]
+async fn empty_turn_recovery_never_replays_the_previous_action() {
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec!["click 5 5".into()]),
+        FakeTurn::Lines(vec!["I will check the visible page".into()]),
+        FakeTurn::Lines(vec![]),
+        FakeTurn::Lines(vec![r#"done "The visible selection is active""#.into()]),
+    ]));
+    let exec = Arc::new(FakeExecutor::new());
+    let agent = Agent::with_runner(AgentConfig::default(), Arc::new(FakeScreen),
+        exec.clone(), Arc::new(FakeGate::new(true)), runner.clone());
+    let (tx, _) = mpsc::unbounded_channel();
+    assert!(agent.run("Check the selection", tx, CancellationToken::new()).await.is_ok());
+    assert_eq!(exec.commands().len(), 1);
+    assert!(runner.seen()[3].message_text.contains("click 5 5"));
+}
+
+#[tokio::test]
+async fn workbench_rejects_local_shell_and_premature_typing() {
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec![r#"open "Terminal""#.into()]),
+        FakeTurn::Lines(vec![r#"type "echo ready""#.into()]),
+        FakeTurn::Lines(vec![r#"open "Chrome Workbench""#.into()]),
+        FakeTurn::Lines(vec![r#"ask "Which command is selected?""#.into()]),
+    ]));
+    let exec = Arc::new(FakeExecutor::new());
+    let agent = Agent::with_runner(AgentConfig::default(), Arc::new(FakeScreen),
+        exec.clone(), Arc::new(FakeGate::new(true)), runner);
+    let (tx, _) = mpsc::unbounded_channel();
+    agent.run("Run this command on Chrome Workbench", tx, CancellationToken::new()).await.unwrap();
+    assert_eq!(exec.commands(), vec![Command::Open { app: "Chrome Workbench".into() }]);
+}
+
+include!("workbench_replay.rs");
+
+#[tokio::test]
+async fn workbench_cannot_claim_completion_on_tab_selection_alone() {
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec![r#"open "Chrome Workbench""#.into()]),
+        FakeTurn::Lines(vec![r#"done "I ran it""#.into()]),
+        FakeTurn::Lines(vec![r#"done "I ran it""#.into()]),
+    ]));
+    let agent = Agent::with_runner(AgentConfig::default(), Arc::new(FakeScreen),
+        Arc::new(FakeExecutor::new()), Arc::new(FakeGate::new(true)), runner);
+    let (tx, rx) = mpsc::unbounded_channel();
+    assert!(agent.run("Run this command on Chrome Workbench", tx, CancellationToken::new()).await.is_err());
+    assert!(matches!(drain_events(rx).last(), Some(AgentEvent::Failed { .. })));
+}

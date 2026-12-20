@@ -14,3 +14,6 @@ pub use keys::{parse_key_combo, KeyCombo};
 pub use live::{LiveScreen, LiveSensors};
 pub use screen::{downscale_dimensions, map_px_to_pt, DisplayBounds, MacScreen, MAX_LONG_EDGE};
 pub use stopkey::{MouseArm, StopKeyGuard, StopReason, StopTriggers};
+
+mod workbench;
+pub use workbench::{focus_workbench, WorkbenchTab};

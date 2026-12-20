@@ -43,6 +43,8 @@ pub struct LiveSession {
     /// Current (not yet final) utterance text, whitespace-normalised.
     partial: String,
     partial_changed_at: Instant,
+    /// Finalized speech still waiting for the rest of the request.
+    pending: String,
     /// Latest text of the current utterance already handed to a task (start text or the last
     /// "full request" revision).
     utterance_acted: Option<String>,
@@ -55,23 +57,73 @@ pub struct LiveSession {
     stopped: bool,
 }
 
-fn wait_for_final(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    let body = ["hey seadive, ", "hey seadive ", "seadive, ", "um, ", "uh, ", "okay, "]
-        .iter()
-        .find_map(|prefix| lower.strip_prefix(prefix)).unwrap_or(&lower);
-    let request = crate::quick::request(body);
-    [
-        "in chrome", "in google chrome", "in the current ", "on this ", "i have ", "create ", "brainstorm ", "go back ", "return to ", "reopen ", "my github ", "open ", "go to ", "launch ", "search ", "look up ", "find ",
-        "visit ", "navigate to ", "start ", "take me to ", "head to ", "pull up ",
-        "bring up ", "look for ", "switch to ", "opening ", "using ", "use ",
+fn phrase(text: &str) -> String {
+    text.trim_matches(|c: char| c.is_ascii_punctuation() || c.is_whitespace())
+        .to_ascii_lowercase()
+}
+
+fn unfinished(text: &str) -> bool {
+    let lower = phrase(text);
+    let request = crate::quick::request(&lower);
+    matches!(
+        request.split_whitespace().last(),
+        Some(
+            "a" | "an"
+                | "the"
+                | "my"
+                | "your"
+                | "and"
+                | "or"
+                | "then"
+                | "with"
+                | "to"
+                | "for"
+                | "from"
+                | "using"
+        )
+    ) || [
+        "want you",
+        "need you",
+        "like you",
+        "can you",
+        "could you",
+        "would you",
+        "want to do is",
+        "wanted to do is",
+        "what i want is",
+        "what i need is",
     ]
-        .iter()
-        .any(|prefix| request.starts_with(prefix))
-        || request.split_whitespace().any(|word| {
-            word.trim_matches(|ch: char| ch.is_ascii_punctuation()) == "search"
+    .iter()
+    .any(|tail| lower.ends_with(tail))
+        || matches!(
+            request,
+            "i want" | "i need" | "i have" | "i'd like" | "go to" | "open" | "search" | "find"
+        )
+}
+
+// Only speculate on simple read-only requests. In particular, a pause before
+// a qualifier or a negation must never launch an execution command.
+fn can_start_early(text: &str) -> bool {
+    let lower = phrase(text);
+    let request = crate::quick::request(&lower);
+    (request.starts_with("read the ") || request.starts_with("check the "))
+        && !unfinished(text)
+        && !request.split_whitespace().any(|word| {
+            matches!(
+                word.trim_matches(|c: char| c.is_ascii_punctuation()),
+                "and"
+                    | "then"
+                    | "search"
+                    | "send"
+                    | "run"
+                    | "execute"
+                    | "delete"
+                    | "deploy"
+                    | "stop"
+                    | "cancel"
+            )
         })
-        || crate::intent::plan(text).is_some()
+        && crate::intent::plan(text).is_none()
 }
 
 fn normalize(text: &str) -> String {
@@ -87,6 +139,7 @@ impl LiveSession {
         Self {
             partial: String::new(),
             partial_changed_at: now,
+            pending: String::new(),
             utterance_acted: None,
             last_update: None,
             task_was_running: false,
@@ -140,9 +193,41 @@ impl LiveSession {
         self.observe(task_running);
         self.last_activity = now;
         let text = normalize(text);
-        let acted = self.utterance_acted.take();
         self.partial.clear();
         if self.stopped || text.is_empty() {
+            return None;
+        }
+
+        let acted = self.utterance_acted.take();
+        let lower = phrase(&text);
+        if matches!(
+            lower.as_str(),
+            "stop" | "cancel" | "never mind" | "nevermind" | "scratch that"
+        ) {
+            self.pending.clear();
+            return if task_running {
+                self.update(text.clone(), text)
+            } else {
+                None
+            };
+        }
+
+        let pending = std::mem::take(&mut self.pending);
+        let text = if pending.is_empty()
+            || lower
+                .strip_prefix(&phrase(&pending))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            || matches!(
+                lower.split_whitespace().next(),
+                Some("actually" | "actually," | "instead" | "no" | "no,")
+            ) {
+            text
+        } else {
+            format!("{pending} {text}")
+        };
+        if unfinished(&text) {
+            self.pending = text.trim_end_matches(['.', ',', '?', '!']).to_string();
+            self.utterance_acted = acted;
             return None;
         }
 
@@ -174,14 +259,13 @@ impl LiveSession {
 
         let settled = !self.partial.is_empty()
             && now.saturating_duration_since(self.partial_changed_at) >= LIVE_SETTLE;
-        if settled {
+        if settled
+            && self.pending.is_empty()
+            && (!task_running || self.utterance_acted.is_some())
+            && can_start_early(&self.partial)
+        {
             match self.utterance_acted.clone() {
-                // A launch can finish before the speaker adds a search query.
-                // Wait for the final transcript on navigation and search requests.
-                None if !task_running
-                    && word_count(&self.partial) >= LIVE_MIN_EARLY_WORDS
-                    && !wait_for_final(&self.partial) =>
-                {
+                None if !task_running && word_count(&self.partial) >= LIVE_MIN_EARLY_WORDS => {
                     self.utterance_acted = Some(self.partial.clone());
                     return self.start(self.partial.clone());
                 }
@@ -189,7 +273,8 @@ impl LiveSession {
                     let full = self.partial.clone();
                     self.utterance_acted = Some(full.clone());
                     let fallback = follow_up_request(&prev, &full);
-                    if let Some(action) = self.update(format!("{FULL_REQUEST_PREFIX}{full}"), fallback)
+                    if let Some(action) =
+                        self.update(format!("{FULL_REQUEST_PREFIX}{full}"), fallback)
                     {
                         return Some(action);
                     }
@@ -198,8 +283,7 @@ impl LiveSession {
             }
         }
 
-        if !task_running && now.saturating_duration_since(self.last_activity) >= LIVE_IDLE_TIMEOUT
-        {
+        if !task_running && now.saturating_duration_since(self.last_activity) >= LIVE_IDLE_TIMEOUT {
             self.stopped = true;
             return Some(LiveAction::StopListening);
         }
@@ -301,14 +385,14 @@ mod tests {
     fn growth_final_is_sent_when_it_differs() {
         let t0 = Instant::now();
         let mut s = LiveSession::new(t0);
-        s.on_partial("write an email to", t0);
+        s.on_partial("read the mail", t0);
         assert!(matches!(s.tick(t0 + ms(600), false), Some(LiveAction::StartTask(_))));
-        s.on_partial("write an email to Sam", t0 + ms(700));
+        s.on_partial("read the mail from Sam", t0 + ms(700));
         assert_eq!(
-            s.on_final("write an email to Sam", t0 + ms(900), true),
+            s.on_final("read the mail from Sam", t0 + ms(900), true),
             upd(
-                "Full request so far: write an email to Sam",
-                &follow_up_request("write an email to", "write an email to Sam"),
+                "Full request so far: read the mail from Sam",
+                &follow_up_request("read the mail", "read the mail from Sam"),
             )
         );
         // Final equal to the start text sends nothing.
@@ -449,3 +533,7 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "../../tests/live_flow.rs"]
+mod live_flow;

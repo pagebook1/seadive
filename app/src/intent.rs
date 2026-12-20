@@ -119,7 +119,7 @@ pub(crate) fn browser_request(task: &str) -> Option<(&'static str, &str)> {
 
 pub fn plan(text: &str) -> Option<DirectPlan> {
     let task = crate::agent_runner::validate_task_text(text).ok()?;
-    if updraft_protocol::youtube_research(&task) {
+    if updraft_protocol::youtube_research(&task) || updraft_brain::workbench_request(&task) {
         return None;
     }
     let lower = task.to_ascii_lowercase();

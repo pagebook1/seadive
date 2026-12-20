@@ -517,6 +517,14 @@
               badgeClass: "badge-accent",
             });
             break;
+          case "clarifying":
+            planning = false;
+            applyState("running", {
+              label: String(msg.data || "Listening for your answer…"),
+              badgeText: "Listening",
+              badgeClass: "badge-warning",
+            });
+            break;
           case "asked":
             applyState("idle", {
               label: String(msg.data || "Needs your input"),

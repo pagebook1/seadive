@@ -424,7 +424,7 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StreamLine {
     AssistantText(Vec<String>),
-    ResultOk,
+    ResultOk(Option<String>),
     ResultError(String),
     Ignore,
 }
@@ -467,12 +467,17 @@ pub(crate) fn parse_stream_json_line(line: &str) -> StreamLine {
             }
         }
         "result" => {
-            let is_error = val
-                .get("is_error")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if !is_error {
-                return StreamLine::ResultOk;
+            let subtype = val.get("subtype");
+            let error = val.get("is_error");
+            let success = subtype.is_some_and(|v| v == "success");
+            let no_error = error.and_then(|v| v.as_bool()) == Some(false);
+            if (success && (no_error || error.is_none())) || (subtype.is_none() && no_error) {
+                let text = val
+                    .get("result")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| s.len() <= MAX_SPLITTER_BUF_BYTES)
+                    .map(str::to_owned);
+                return StreamLine::ResultOk(text);
             }
             let message = val
                 .get("result")
@@ -498,6 +503,33 @@ pub(crate) fn parse_stream_json_line(line: &str) -> StreamLine {
             StreamLine::ResultError(message)
         }
         _ => StreamLine::Ignore,
+    }
+}
+
+fn forward_result(
+    text: &str,
+    lines: &UnboundedSender<String>,
+    stop: &CancellationToken,
+    interrupt: &CancellationToken,
+) {
+    let block = answer_block(text);
+    let commands = block.lines().filter(|s| !s.trim().is_empty());
+    // Validate before sending anything. In particular, never drop a malformed
+    // focus command and forward the keystrokes that follow it.
+    if block.len() > MAX_SPLITTER_BUF_BYTES
+        || commands
+            .clone()
+            .any(|s| updraft_protocol::parse_line(s).is_err())
+    {
+        return;
+    }
+    for command in commands {
+        if stop.is_cancelled()
+            || interrupt.is_cancelled()
+            || lines.send(command.to_owned()).is_err()
+        {
+            break;
+        }
     }
 }
 
@@ -753,7 +785,7 @@ async fn drain_turn_until_result(
         match next_line {
             Ok(Some(BoundedLine::Overflow)) => {}
             Ok(Some(BoundedLine::Line(raw_line))) => match parse_stream_json_line(&raw_line) {
-                StreamLine::ResultOk => return !stop.is_cancelled(),
+                StreamLine::ResultOk(_) => return !stop.is_cancelled(),
                 StreamLine::ResultError(_) => return false,
                 StreamLine::AssistantText(_) | StreamLine::Ignore => {}
             },
@@ -945,6 +977,7 @@ impl TurnRunner for ClaudeSession {
         }
 
         let mut splitter = LineSplitter::new();
+        let mut saw_text = false;
 
         loop {
             let next_line = tokio::select! {
@@ -968,6 +1001,7 @@ impl TurnRunner for ClaudeSession {
 
             match next_line {
                 Ok(Some(BoundedLine::Overflow)) => {
+                    saw_text = true; // An oversized event may have contained assistant text.
                     tracing::warn!(
                         "discarded stdout line exceeding {} bytes from claude CLI",
                         MAX_STDOUT_LINE_BYTES
@@ -976,6 +1010,7 @@ impl TurnRunner for ClaudeSession {
                 Ok(Some(BoundedLine::Line(raw_line))) => match parse_stream_json_line(&raw_line) {
                     StreamLine::AssistantText(blocks) => {
                         for block in blocks {
+                            saw_text |= !block.trim().is_empty();
                             for complete_line in splitter.push(&answer_block(&block)) {
                                 if lines.send(complete_line).is_err() {
                                     if !stop.is_cancelled()
@@ -1015,7 +1050,7 @@ impl TurnRunner for ClaudeSession {
                             }
                         }
                     }
-                    StreamLine::ResultOk => {
+                    StreamLine::ResultOk(result) => {
                         if let Some(rem) = splitter.finish() {
                             let _ = lines.send(rem);
                         }
@@ -1031,6 +1066,11 @@ impl TurnRunner for ClaudeSession {
                             return Err(anyhow!(
                                 "failed writing to claude stdin: {e} (stderr: {stderr_msg})"
                             ));
+                        }
+                        // The result normally repeats the assistant. Only accept a complete
+                        // command-only reply when the turn had no assistant text at all.
+                        if let Some(text) = result.filter(|_| !saw_text) {
+                            forward_result(&text, &lines, &stop, &interrupt);
                         }
                         // Keep the persistent process alive for the next turn.
                         *guard = Some(proc);
@@ -1108,6 +1148,8 @@ impl TurnRunner for ClaudeSession {
 mod tests {
     use super::*;
     use crate::Frame;
+    #[cfg(unix)]
+    include!("../../../tests/stream_flow.rs");
     use std::sync::Arc;
 
     #[test]
@@ -1170,7 +1212,10 @@ mod tests {
         );
 
         let ok_res = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
-        assert_eq!(parse_stream_json_line(ok_res), StreamLine::ResultOk);
+        assert_eq!(
+            parse_stream_json_line(ok_res),
+            StreamLine::ResultOk(Some("done".into()))
+        );
 
         let err_res =
             r#"{"type":"result","subtype":"error","is_error":true,"result":"rate limit exceeded"}"#;

@@ -29,6 +29,12 @@ For a first test, choose **Finish later**, then **New task** from the menu bar a
 
 Choose **New task** from the menu bar for typed input. Tap **Option + Space** to toggle live listening or hold it for push-to-talk. You can change the shortcut in Settings. Use **Stop** or press Escape twice to interrupt desktop automation. A link already handed to your browser cannot be recalled.
 
+### Correct a task while speaking
+
+In live mode, Seadive holds incomplete phrases like “I want you to” for the next part. When it needs clarification, answer within 30 seconds to continue the same session. Say “stop task” to cancel. Repeated waits are limited. If the planner stops returning usable commands, Seadive retries once and reconnects once with the task and recent steps.
+
+For an existing Chrome Workbench terminal, select one command and say “Run this selected command in Chrome Workbench and verify its output.” Seadive checks the source screen before switching. It uses the active matching tab or looks for a single matching tab in normal, visible Chrome windows. Tab selection uses the title and tab identity. Review the connected host and command yourself before requesting execution. A tab title cannot authenticate a server. Chrome Automation access is required. Keep passwords and private keys out of the selected content.
+
 ### Ask for a comparison
 
 “Search YouTube for fishing vlogs” opens search results. “Find trending fishing vlogs on YouTube and give me your picks” starts a review. Ask for a count, or Seadive aims for three. It asks the planner to open each video, sample playback and compare views, upload age or chart position. For current topical trends, Seadive looks for uploads from the past week or a current chart position. Topic searches estimate popularity. They do not establish an official ranking.
@@ -69,6 +75,8 @@ Run the Rust suite from the project root with Python 3 available for helper clie
 cargo test --workspace --locked
 node --test tests/onboarding.js
 ```
+
+The optional `cargo test --locked -p updraft-brain workbench_replay_via_cli -- --ignored` test uses your signed-in Claude Code CLI and synthetic screen data. Its in-memory terminal accepts a fixed echo example and never sends inputs to your desktop.
 
 To check the native drag manually, launch a bundled copy, open **Permissions & Setup**, and drag the icon over a supported permission list. You can cancel the drag with Escape. The simulated tests don’t exercise AppKit or change system permissions.
 
