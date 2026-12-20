@@ -203,3 +203,59 @@ fn only_complete_searches_get_a_shorter_pause() {
         );
     }
 }
+
+#[test]
+fn spoken_context_across_sites() {
+    use updraft_app::{dictation::Vocabulary, intent::with_memory, memory::TaskMemory};
+    use updraft_protocol::Command;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("github-profiles.json"),
+        r#"{"ocean book one":"oceanbook1"}"#,
+    )
+    .unwrap();
+    let vocabulary = Vocabulary::load(dir.path());
+    let now = Instant::now();
+    let mut memory = TaskMemory::default();
+    let scoped = "https://github.com/search?q=Seadive%20user%3Aoceanbook1&type=repositories";
+    let mine = "Go to GitHub and search for Sea Dive Under My Name.";
+    assert!(with_memory(&vocabulary.correct(mine), &memory, now).is_err());
+    for (raw, want) in [
+        ("Go to page book.", "https://www.facebook.com"),
+        ("Facebook", "https://www.facebook.com"),
+        ("Page book", "https://www.facebook.com"),
+        (
+            "Go to my profile ocean, book one, and search for C Dive.",
+            scoped,
+        ),
+        (
+            "Go to youtube.com and look for trending fishing videos.",
+            "https://www.youtube.com/results?search_query=trending%20fishing%20videos",
+        ),
+        (mine, scoped),
+        (
+            "Again, go to GitHub and search for C dive under my name",
+            scoped,
+        ),
+        ("Go back to GitHub", scoped),
+    ] {
+        let task = vocabulary.correct(raw);
+        let action = with_memory(&task, &memory, now)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{task}"));
+        let Command::Url { url } = action.command else {
+            panic!()
+        };
+        assert_eq!(url, want);
+        memory.remember(&task, &url, now);
+    }
+    for text in [
+        "Search YouTube for page book",
+        "Type C dive",
+        "Go to page book one",
+        "Open pagebook.example.org",
+        "Search Google for C dive",
+    ] {
+        assert_eq!(vocabulary.correct(text), text);
+    }
+}

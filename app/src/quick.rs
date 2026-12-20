@@ -19,6 +19,7 @@ fn site(name: &str) -> Option<Site> {
     let name = name.strip_prefix("https://").unwrap_or(name);
     let name = name.strip_prefix("www.").unwrap_or(name);
     let (host, search) = match name.trim_end_matches('/') {
+        "facebook" | "face book" | "facebook.com" => ("www.facebook.com", "/search/top/?q="),
         "github" | "git hub" | "github.com" => ("github.com", "/search?q="),
         "youtube" | "you tube" | "youtube.com" => ("www.youtube.com", "/results?search_query="),
         "google" | "google.com" => ("www.google.com", "/search?q="),

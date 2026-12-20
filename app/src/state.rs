@@ -38,6 +38,7 @@ pub struct VisibilityPayload {
 }
 
 pub struct AppState {
+    pub memory: Mutex<crate::memory::TaskMemory>,
     pub vocabulary: crate::dictation::Vocabulary,
     pub settings: Mutex<Settings>,
     pub settings_save_lock: Arc<AsyncMutex<()>>,
@@ -61,6 +62,7 @@ impl AppState {
         let history = HistoryStore::open(&data_dir)?;
 
         Ok(Self {
+            memory: Mutex::default(),
             vocabulary: crate::dictation::Vocabulary::load(&data_dir),
             settings: Mutex::new(loaded),
             settings_save_lock: Arc::new(AsyncMutex::new(())),

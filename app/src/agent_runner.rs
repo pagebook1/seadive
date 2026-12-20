@@ -422,7 +422,7 @@ async fn run_quick(
     stop: CancellationToken,
 ) {
     let crate::intent::DirectPlan { command: cmd, browser } = plan;
-    let _ = app.emit("agent", &AgentEvent::Started { task });
+    let _ = app.emit("agent", &AgentEvent::Started { task: task.clone() });
     let step = |status| {
         let _ = app.emit(
             "agent",
@@ -450,6 +450,12 @@ async fn run_quick(
 
     let (status, message, event) = match result {
         Some(Ok(())) => {
+            if let Command::Url { url } = &cmd {
+                let body = crate::intent::browser_request(&task).map_or(task.as_str(), |(_, body)| body);
+                app.state::<AppState>()
+                    .memory.lock().expect("task memory poisoned")
+                    .remember(body, url, std::time::Instant::now());
+            }
             step(StepStatus::Done);
             let summary = match &cmd {
                 Command::Open { app } => format!("Opened {app}"),
@@ -494,13 +500,13 @@ async fn run_quick(
 pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
     let trimmed = validate_task_text(&task)?;
 
-    let quick = crate::intent::plan(&trimmed);
     let (updates_tx, updates_rx) = mpsc::unbounded_channel::<String>();
-    let (settings, history, stop_token) = {
+    let (settings, history, stop_token, quick) = {
         let state = app.state::<AppState>();
         let settings = state.current_settings();
 
         let stop_token = CancellationToken::new();
+        let quick;
         {
             let mut active = state
                 .active_stop
@@ -509,13 +515,25 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
             if active.is_some() {
                 return Err("A task is already running".to_string());
             }
+            let mut memory = state.memory.lock().expect("task memory poisoned");
+            if matches!(trimmed.trim_end_matches(['.', '!', '?']).to_ascii_lowercase().as_str(),
+                "forget recent tasks" | "clear task memory") {
+                memory.clear();
+                drop(memory);
+                drop(active);
+                let _ = app.emit("agent", &AgentEvent::Finished {
+                    summary: "Cleared short-term task memory".into(),
+                });
+                return Ok(());
+            }
+            quick = crate::intent::with_memory(&trimmed, &memory, std::time::Instant::now())?;
             *active = Some(stop_token.clone());
         }
         if let Ok(mut updates) = state.active_updates.lock() {
             *updates = quick.is_none().then_some(updates_tx);
         }
 
-        (settings, state.history.clone(), stop_token)
+        (settings, state.history.clone(), stop_token, quick)
     };
 
     let history_create = history.clone();

@@ -19,7 +19,7 @@ const BROWSERS: &[(&str, &str)] = &[
     ("arc", "Arc"),
 ];
 
-fn browser_request(task: &str) -> Option<(&'static str, &str)> {
+pub(crate) fn browser_request(task: &str) -> Option<(&'static str, &str)> {
     let lower = task.to_ascii_lowercase();
     let lower = lower.trim_end_matches(['.', '!', '?']);
     let start = crate::quick::request(lower);
@@ -88,4 +88,25 @@ impl DirectPlan {
             .find(|(key, _)| matches!(*key, "q" | "search" | "search_query" | "query" | "keywords"))
             .map(|(_, value)| value)
     }
+}
+
+/// Never send an unresolved personal reference to a global search.
+pub fn with_memory(
+    task: &str,
+    memory: &crate::memory::TaskMemory,
+    now: std::time::Instant,
+) -> Result<Option<DirectPlan>, String> {
+    let requested = browser_request(task);
+    let body = requested.map_or(task, |(_, body)| body);
+    if let Some(rewritten) = memory.resolve(body, now) {
+        let mut action = plan(&rewritten)
+            .filter(|action| matches!(assess(&action.command, task), Risk::Safe))
+            .ok_or("Please specify the destination again.")?;
+        action.browser = requested.map(|(browser, _)| browser);
+        return Ok(Some(action));
+    }
+    if crate::memory::TaskMemory::needs_context(body) {
+        return Err("Please name the destination or say “Go to my GitHub profile” followed by your username.".into());
+    }
+    Ok(plan(task))
 }

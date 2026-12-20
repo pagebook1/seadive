@@ -139,3 +139,9 @@ Voice (continuous listening, `voice_controller.rs` + pure `live_session.rs`):
 Settings file: `~/Library/Application Support/Updraft/settings.json`. Bundle id `dev.updraft.app`.
 
 Serialization: `AgentEvent` and `StepStatus` use `#[serde(tag = "type", content = "data", rename_all = "snake_case")]`, so the UI receives `{ "type": "step", "data": { "n": 1, "cmd": {...}, "status": { "type": "about" } } }`.
+
+### Direct task context and speech
+
+The app resolves explicit follow-ups against an in-process TaskMemory before dispatch. It checks the generated link and the original request through the normal safety policy. Only successful direct browser handoffs update memory. The app keeps the most recent eligible URL for up to 12 hosts and a separately timed GitHub owner for 15 minutes. Memory never supplies prompt text to the planner.
+
+For English push-to-talk, the voice crate looks beside the executable for the optional macOS 26 seadive-speech helper. It streams 16 kHz mono PCM to Apple SpeechAnalyzer and waits up to three seconds before falling back to the existing on-device recognizer. Live recognition keeps its streaming path. Both feed the same voice-only correction layer.

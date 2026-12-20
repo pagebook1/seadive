@@ -62,3 +62,7 @@ path = "../tests/speech_replay.rs"
 [[test]]
 name = "routing"
 path = "../tests/routing.rs"
+
+[[test]]
+name = "memory"
+path = "../tests/memory.rs"

@@ -31,7 +31,23 @@ cargo run --locked -p updraft-app
 
 The internal crate names and data directory retain the original Updraft name for compatibility. This is a development build. Review the source before granting permissions. For planned tasks install Claude Code and sign in separately. Seadive does not need an API key.
 
+## Short-term memory
+
+Try “Go to my GitHub profile ocean-user and search for Seadive”, then “Search YouTube for trending fishing videos”, then “Search GitHub for Seadive under my name”. The last command searches repositories owned by ocean-user. “Go back to YouTube” reopens the last eligible YouTube destination. “Do that again” repeats the latest remembered link.
+
+Successful direct launches can supply one recent destination per site, up to 12 sites. The GitHub username comes from an explicit profile command. Both expire after 15 minutes and reset on quit. Say or type “clear task memory” to forget them immediately. Deleting a history entry or clearing history also resets this context. Clearing memory leaves saved history and pronunciation files intact. Seadive does not resume arbitrary desktop workflows or inspect which browser account is signed in.
+
 ## Voice and privacy
+
+On macOS 26 or later, English push-to-talk can use Apple’s free on-device SpeechTranscriber. To enable it in a local debug build, run the following after building the app. Installation may download English speech assets from Apple.
+
+```sh
+swift build --package-path helper -c release --product seadive-speech
+helper/.build/release/seadive-speech --install
+cp helper/.build/release/seadive-speech target/debug/
+```
+
+Live listening uses streaming Apple Speech. Push-to-talk falls back to it if the optional helper is missing, fails or times out. The helper accepts audio through a pipe. To teach profile pronunciations, create `github-profiles.json` in the same data directory as the repository aliases below, for example `{"ocean user one":"oceanuser1"}`. These aliases apply only to spoken profile commands.
 
 Apple Speech processes dictation on device when supported. Seadive corrects common mishearings of GitHub in commands. To teach it a specific repository name, create `~/Library/Application Support/Updraft/github-speech.json` and restart Seadive.
 

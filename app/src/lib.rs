@@ -3,6 +3,7 @@ pub mod commands;
 pub mod dictation;
 pub mod history;
 pub mod intent;
+pub mod memory;
 pub mod live_session;
 mod quick;
 pub mod settings;

@@ -62,7 +62,7 @@ fn wait_for_final(text: &str) -> bool {
         .find_map(|prefix| lower.strip_prefix(prefix)).unwrap_or(&lower);
     let request = crate::quick::request(body);
     [
-        "open ", "go to ", "launch ", "search ", "look up ", "find ",
+        "go back ", "return to ", "reopen ", "my github ", "open ", "go to ", "launch ", "search ", "look up ", "find ",
         "visit ", "navigate to ", "start ", "take me to ", "head to ", "pull up ",
         "bring up ", "look for ", "switch to ", "opening ", "using ", "use ",
     ]

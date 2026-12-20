@@ -173,6 +173,7 @@ pub async fn delete_task(
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
+    state.memory.lock().expect("task memory poisoned").clear();
     let _ = app.emit("history-updated", ());
     Ok(())
 }
@@ -184,6 +185,7 @@ pub async fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
+    state.memory.lock().expect("task memory poisoned").clear();
     let _ = app.emit("history-updated", ());
     Ok(())
 }
