@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en" class="transparent-page">
+<head>
+  <meta charset="UTF-8" />
+  <title>Seadive</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body class="transparent-body">
+  <main class="taskbar-root">
+    <section id="taskbar-shell" class="taskbar-shell">
+      <div class="taskbar-row">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="currentColor">
+            <path d="M60 11C40 -3 11 6 11 22C11 39 41 34 41 43C41 50 22 53 3 42C17 65 54 62 54 42C54 25 24 29 24 21C24 14 39 14 42 23Q47 13 60 11Z"/>
+            <circle cx="54" cy="22" r="4"/>
+          </svg>
+        </span>
+
+        <input
+          id="task-input"
+          class="taskbar-input"
+          type="text"
+          aria-label="Task"
+          placeholder="What should Seadive do?"
+          autocomplete="off"
+          spellcheck="false"
+        />
+
+        <div id="waveform" class="waveform hidden" aria-label="Voice input level"></div>
+
+        <button id="mic-btn" class="icon-btn" type="button" aria-pressed="false" aria-label="Voice input" title="Start listening">
+          <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="7" y="2.5" width="6" height="9.5" rx="3" />
+            <path d="M 4.5 9.5 A 5.5 5.5 0 0 0 15.5 9.5" />
+            <line x1="10" y1="15" x2="10" y2="17.8" />
+          </svg>
+        </button>
+
+        <button id="run-btn" class="primary run-task" type="button" aria-keyshortcuts="Enter">Run</button>
+      </div>
+
+      <div id="compact-row" class="compact-row hidden" role="status">
+        <span id="compact-dot" class="status-dot" aria-hidden="true"></span>
+        <span id="compact-text" class="compact-text">Starting…</span>
+        <button id="stop-btn" class="danger-button compact-stop" type="button">Stop</button>
+      </div>
+
+      <div id="island-drawer" class="island-drawer" aria-hidden="true">
+        <div class="island-drawer-inner">
+          <div id="warning-notice" class="warning-notice hidden" role="status">
+            <span class="badge badge-warning">Notice</span>
+            <span id="warning-text" class="warning-text"></span>
+            <button id="warning-dismiss" class="warning-dismiss" type="button" aria-label="Dismiss notice">×</button>
+          </div>
+
+          <div id="status-panel" class="status-panel hidden" role="status">
+            <div class="status-line">
+              <span id="status-text" class="status-text">Starting…</span>
+              <span id="status-badge" class="badge badge-accent">Running</span>
+            </div>
+            <div id="shimmer-track" class="shimmer-track">
+              <div class="shimmer-bar"></div>
+            </div>
+          </div>
+
+          <div id="confirm-sheet" class="confirm-sheet hidden" role="dialog" aria-label="Confirm action">
+            <div class="confirm-header">
+              <span class="confirm-title">Allow this action?</span>
+              <span class="badge badge-warning">Esc to stop</span>
+            </div>
+            <div id="confirm-cmd" class="mono small-text"></div>
+            <div id="confirm-reason" class="confirm-reason"></div>
+            <div class="confirm-actions">
+              <button id="confirm-stop" class="danger-button small" type="button">Stop</button>
+              <button id="confirm-allow" class="primary small" type="button">Allow</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="common.js"></script>
+  <script src="taskbar.js"></script>
+</body>
+</html>

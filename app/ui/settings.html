@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Seadive Settings</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <main class="page-container">
+    <header class="page-header">
+      <div>
+        <h2>Settings</h2>
+        <div class="muted small-text">Seadive saves changes automatically on this Mac.</div>
+      </div>
+      <span id="save-indicator" class="badge badge-positive hidden">Saved</span>
+    </header>
+
+    <section class="card stack">
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Claude Model</strong>
+          <span class="muted small-text">Used when Seadive needs Claude to plan a task</span>
+        </div>
+        <select id="set-model" aria-label="Claude Model">
+          <option value="claude-haiku-5-5">Haiku 5.5</option>
+          <option value="claude-sonnet-5-5">Sonnet 5.5</option>
+          <option value="claude-opus-5-5">Opus 5.5</option>
+        </select>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Global Shortcut</strong>
+          <span class="muted small-text">Tap to start or stop listening. Hold for push-to-talk.</span>
+        </div>
+        <input id="set-shortcut" type="text" value="Alt+Space" aria-label="Global shortcut" />
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Confirm Risky Actions</strong>
+          <span class="muted small-text">Ask before quitting apps, deleting, sending, or paying</span>
+        </div>
+        <label class="switch">
+          <input id="set-confirm" aria-label="Confirm Risky Actions" type="checkbox" />
+          <span class="switch-slider"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Launch at Login</strong>
+          <span class="muted small-text">Start Seadive in the menu bar when you log in</span>
+        </div>
+        <label class="switch">
+          <input id="set-autostart" aria-label="Launch at Login" type="checkbox" />
+          <span class="switch-slider"></span>
+        </label>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>Appearance</strong>
+          <span class="muted small-text">Match macOS or choose a fixed theme</span>
+        </div>
+        <select id="set-appearance" aria-label="Appearance">
+          <option value="system">System</option>
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+        </select>
+      </div>
+    </section>
+
+    <section class="card row">
+      <div class="setting-label">
+        <strong>Permissions &amp; Setup</strong>
+        <span class="muted small-text">Review macOS permissions and Claude sign-in</span>
+      </div>
+      <button id="rerun-onboarding" class="secondary" type="button">Review Setup</button>
+    </section>
+  </main>
+
+  <script src="common.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

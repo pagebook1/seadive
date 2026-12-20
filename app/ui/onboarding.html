@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Welcome to Seadive</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <main class="page-container">
+    <header class="page-header">
+      <div class="page-title-group">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" fill="currentColor">
+            <path d="M60 11C40 -3 11 6 11 22C11 39 41 34 41 43C41 50 22 53 3 42C17 65 54 62 54 42C54 25 24 29 24 21C24 14 39 14 42 23Q47 13 60 11Z"/>
+            <circle cx="54" cy="22" r="4"/>
+          </svg>
+        </span>
+        <div>
+          <h2>Seadive Setup</h2>
+          <div id="step-counter" class="muted small-text">Step 1 of 7</div>
+        </div>
+      </div>
+      <div id="step-dots" class="step-dots" aria-label="Setup progress"></div>
+    </header>
+
+    <section class="card onboarding-card">
+      <div id="step-content" class="onboarding-body"></div>
+
+      <footer class="onboarding-footer">
+        <button id="prev-btn" class="secondary" type="button">Back</button>
+        <div class="onboarding-actions">
+          <button id="skip-btn" class="secondary small" type="button">Skip setup</button>
+          <button id="next-btn" class="primary" type="button">Continue</button>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <script src="common.js"></script>
+  <script src="onboarding.js"></script>
+</body>
+</html>

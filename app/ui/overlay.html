@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Seadive Overlay</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body class="transparent-body">
+  <div class="overlay-stage" aria-hidden="true">
+    <div id="click-ripple" class="click-ripple"></div>
+    <svg id="agent-cursor" class="agent-cursor" viewBox="0 0 28 28">
+      <path
+        d="M 5 3 L 23 13.5 L 14.2 15.8 L 10.6 24.5 Z"
+        fill="var(--cursor-fill)"
+        stroke="var(--cursor-stroke)"
+        stroke-width="1.8"
+        stroke-linejoin="round"
+      />
+    </svg>
+  </div>
+
+  <script src="common.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>

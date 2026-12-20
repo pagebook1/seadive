@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Seadive History</title>
+  <link rel="stylesheet" href="theme.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div class="history-layout">
+    <aside class="history-sidebar">
+      <div class="history-sidebar-header">
+        <h3>History</h3>
+        <button id="clear-btn" class="secondary small" type="button">Clear all</button>
+      </div>
+      <div id="task-list" class="history-list"></div>
+    </aside>
+
+    <main id="task-detail" class="history-detail">
+      <div class="empty-state">
+        <h3>No task selected</h3>
+        <p class="muted">Select a past task on the left to inspect its steps and screen thumbnails.</p>
+      </div>
+    </main>
+  </div>
+
+  <script src="common.js"></script>
+  <script src="history.js"></script>
+</body>
+</html>

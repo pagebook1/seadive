@@ -1,0 +1,27 @@
+[package]
+name = "updraft-os"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+updraft-brain = { workspace = true }
+updraft-helper-client = { workspace = true }
+updraft-protocol = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+core-graphics = { version = "0.25.0", features = ["highsierra"] }
+core-foundation = "0.10.1"
+xcap = "0.10.2"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+core-foundation-sys = "0.8.7"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSWorkspace", "NSRunningApplication", "block2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSString", "NSURL", "NSError"] }

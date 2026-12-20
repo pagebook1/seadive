@@ -1,0 +1,24 @@
+[package]
+name = "updraft-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+block2 = "0.6.2"
+cpal = "0.18.2"
+hound = "3.5.1"
+objc2 = "0.6.5"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "AVCaptureDevice", "AVMediaFormat"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioBuffer", "AVAudioFormat", "AVAudioTypes"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSError", "NSLocale", "NSObject", "NSOperation", "NSString", "NSURL"] }
+objc2-speech = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-avf-audio", "SFSpeechRecognizer", "SFSpeechRecognitionRequest", "SFSpeechRecognitionResult", "SFSpeechRecognitionTask", "SFSpeechRecognitionTaskHint", "SFTranscription"] }
+serde = { workspace = true }
+tempfile = "3.27.0"
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[[test]]
+name = "dictation"
+path = "../../tests/dictation.rs"

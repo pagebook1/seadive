@@ -1,0 +1,863 @@
+use std::collections::HashMap;
+use std::process::Command as ProcessCommand;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Context, Result};
+use async_trait::async_trait;
+use core_graphics::event::{
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, EventField,
+    ScrollEventUnit,
+};
+use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use core_graphics::geometry::CGPoint;
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSString, NSURL};
+use updraft_brain::{Executor, Frame};
+use updraft_protocol::{Command, MAX_WAIT_MS};
+
+use crate::keys::{char_to_key, parse_key_combo, KeyCombo};
+use crate::live::{AxClient, ElementRect, LiveSensors};
+use crate::screen::{main_display_bounds, map_px_to_pt, DisplayBounds, MacScreen};
+use crate::UPDRAFT_EVENT_TAG;
+
+const MOVE_STEPS: usize = 10;
+const MOVE_STEP_DELAY: Duration = Duration::from_millis(12); // ~120 ms total
+const CLICK_HOLD_DELAY: Duration = Duration::from_millis(15);
+const DOUBLE_CLICK_GAP: Duration = Duration::from_millis(30);
+const DRAG_HOLD_DELAY: Duration = Duration::from_millis(25);
+const TYPE_CHAR_DELAY: Duration = Duration::from_millis(3);
+const KEY_HOLD_DELAY: Duration = Duration::from_millis(15);
+const BROWSER_NAMES: &[&str] = &[
+    "Safari",
+    "Google Chrome",
+    "Arc",
+    "Firefox",
+    "Microsoft Edge",
+    "Brave Browser",
+];
+const PASSWORD_REFUSAL_MSG: &str =
+    "Refused: the focused field is a password field. Ask the user to type it.";
+
+#[cfg(test)]
+type ClickHook = Arc<dyn Fn(CGPoint) -> Result<()> + Send + Sync>;
+
+/// Executes [`Command`] actions on macOS using CGEvents, `updraft-ax`, and `/usr/bin/open`.
+pub struct MacExecutor {
+    display_bounds: Option<Arc<Mutex<Option<DisplayBounds>>>>,
+    ax: Option<Arc<dyn AxClient>>,
+    elements: Option<Arc<Mutex<HashMap<u32, ElementRect>>>>,
+    #[cfg(test)]
+    click_hook: Option<ClickHook>,
+}
+
+impl std::fmt::Debug for MacExecutor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MacExecutor")
+            .field("has_display_bounds", &self.display_bounds.is_some())
+            .field("has_ax", &self.ax.is_some())
+            .finish()
+    }
+}
+
+impl Default for MacExecutor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MacExecutor {
+    /// Creates an executor that queries live main-display bounds on each coordinate mapping.
+    pub fn new() -> Self {
+        Self {
+            display_bounds: None,
+            ax: None,
+            elements: None,
+            #[cfg(test)]
+            click_hook: None,
+        }
+    }
+
+    /// Creates an executor sharing the display bounds recorded by `screen` on each capture,
+    /// falling back to a live display query if no capture has occurred yet.
+    pub fn with_screen(screen: &MacScreen) -> Self {
+        Self {
+            display_bounds: Some(screen.shared_bounds()),
+            ax: None,
+            elements: None,
+            #[cfg(test)]
+            click_hook: None,
+        }
+    }
+
+    /// Creates an executor wired to [`LiveSensors`] for display bounds, `press` via `updraft-ax`
+    /// (with element-centre click fallback), and password-field checks before `type`.
+    pub fn with_sensors(sensors: Arc<LiveSensors>) -> Self {
+        Self {
+            display_bounds: Some(sensors.shared_bounds()),
+            elements: Some(sensors.shared_elements()),
+            ax: Some(sensors),
+            #[cfg(test)]
+            click_hook: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_fake_ax(
+        ax: Option<Arc<dyn AxClient>>,
+        elements: HashMap<u32, ElementRect>,
+        click_hook: ClickHook,
+    ) -> Self {
+        Self {
+            display_bounds: None,
+            ax,
+            elements: Some(Arc::new(Mutex::new(elements))),
+            click_hook: Some(click_hook),
+        }
+    }
+
+    fn current_display_bounds(&self) -> DisplayBounds {
+        if let Some(shared) = &self.display_bounds {
+            if let Ok(guard) = shared.lock() {
+                if let Some(bounds) = *guard {
+                    return bounds;
+                }
+            }
+        }
+        main_display_bounds()
+    }
+
+    fn frame_px_to_point(&self, px_x: i32, px_y: i32, frame: &Frame) -> Result<CGPoint> {
+        let bounds = self.current_display_bounds();
+        let (pt_x, pt_y) = map_px_to_pt(px_x, px_y, frame.width, frame.height, bounds)?;
+        Ok(CGPoint::new(pt_x, pt_y))
+    }
+
+    fn element_rect(&self, id: u32) -> Option<ElementRect> {
+        self.elements
+            .as_ref()
+            .and_then(|map| map.lock().ok())
+            .and_then(|guard| guard.get(&id).copied())
+    }
+
+    async fn click_point(&self, target: CGPoint) -> Result<()> {
+        #[cfg(test)]
+        if let Some(hook) = &self.click_hook {
+            return hook(target);
+        }
+        tokio::task::spawn_blocking(move || click_at(target))
+            .await
+            .context("click task panicked")?
+    }
+}
+
+#[async_trait]
+impl Executor for MacExecutor {
+    async fn run(&self, cmd: &Command, frame: &Frame) -> Result<()> {
+        match cmd {
+            Command::Wait { ms } => {
+                let capped = (*ms).min(MAX_WAIT_MS);
+                tokio::time::sleep(Duration::from_millis(capped)).await;
+                Ok(())
+            }
+            Command::Say { .. } | Command::Ask { .. } | Command::Done { .. } => Ok(()),
+            Command::Open { app } => {
+                let app = app.clone();
+                tokio::task::spawn_blocking(move || open_app(&app))
+                    .await
+                    .context("open app task panicked")?
+            }
+            Command::Url { url } => {
+                let url = url.clone();
+                tokio::task::spawn_blocking(move || open_url(&url))
+                    .await
+                    .context("open url task panicked")?
+            }
+            Command::Press { id } => {
+                if let Some(ax) = &self.ax {
+                    match ax.press(*id).await {
+                        Ok(true) => return Ok(()),
+                        Ok(false) => {}
+                        Err(err) => {
+                            tracing::debug!(
+                                "updraft-ax press {id} failed ({err}); falling back to click"
+                            );
+                        }
+                    }
+                }
+                let rect = self
+                    .element_rect(*id)
+                    .ok_or_else(|| anyhow!("unknown UI element id {id}"))?;
+                let (cx, cy) = rect.center();
+                self.click_point(CGPoint::new(cx, cy)).await
+            }
+            Command::Key { combo } => {
+                let parsed = parse_key_combo(combo)?;
+                tokio::task::spawn_blocking(move || post_key_combo(parsed))
+                    .await
+                    .context("key combo task panicked")?
+            }
+            Command::Type { text } => {
+                if let Some(ax) = &self.ax {
+                    match ax.focused_is_secure().await {
+                        Ok(true) => bail!("{PASSWORD_REFUSAL_MSG}"),
+                        Ok(false) => {}
+                        Err(err) => {
+                            tracing::warn!(
+                                "updraft-ax focused check failed (continuing with type): {err}"
+                            );
+                        }
+                    }
+                }
+                let text = text.clone();
+                tokio::task::spawn_blocking(move || post_unicode_text(&text))
+                    .await
+                    .context("type text task panicked")?
+            }
+            Command::Move { x, y } => {
+                let target = self.frame_px_to_point(*x, *y, frame)?;
+                tokio::task::spawn_blocking(move || move_mouse_smooth(target))
+                    .await
+                    .context("mouse move task panicked")?
+            }
+            Command::Click { x, y } => {
+                let target = self.frame_px_to_point(*x, *y, frame)?;
+                self.click_point(target).await
+            }
+            Command::Double { x, y } => {
+                let target = self.frame_px_to_point(*x, *y, frame)?;
+                tokio::task::spawn_blocking(move || double_click_at(target))
+                    .await
+                    .context("double-click task panicked")?
+            }
+            Command::Right { x, y } => {
+                let target = self.frame_px_to_point(*x, *y, frame)?;
+                tokio::task::spawn_blocking(move || right_click_at(target))
+                    .await
+                    .context("right-click task panicked")?
+            }
+            Command::Drag { x1, y1, x2, y2 } => {
+                let start = self.frame_px_to_point(*x1, *y1, frame)?;
+                let end = self.frame_px_to_point(*x2, *y2, frame)?;
+                tokio::task::spawn_blocking(move || drag_between(start, end))
+                    .await
+                    .context("drag task panicked")?
+            }
+            Command::Scroll { x, y, dx, dy } => {
+                let target = self.frame_px_to_point(*x, *y, frame)?;
+                let (dx, dy) = (*dx, *dy);
+                tokio::task::spawn_blocking(move || scroll_at(target, dx, dy))
+                    .await
+                    .context("scroll task panicked")?
+            }
+        }
+    }
+}
+
+/// Use `CGEventSourceStateID::Private` so synthetic events do not inherit
+/// currently-held physical modifier keys.
+fn event_source() -> Result<CGEventSource> {
+    CGEventSource::new(CGEventSourceStateID::Private)
+        .map_err(|()| anyhow!("failed to create CGEventSource (check Accessibility permission)"))
+}
+
+/// Tag a synthetic event with [`UPDRAFT_EVENT_TAG`] so `stopkey` ignores our own input,
+/// apply explicit modifier flags, and post to the HID tap.
+fn tag_and_post(ev: &CGEvent, flags: CGEventFlags) {
+    ev.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, UPDRAFT_EVENT_TAG);
+    ev.set_flags(flags);
+    ev.post(CGEventTapLocation::HID);
+}
+
+fn current_mouse_location(source: &CGEventSource) -> Result<CGPoint> {
+    let event = CGEvent::new(source.clone())
+        .map_err(|()| anyhow!("failed to query current cursor location"))?;
+    Ok(event.location())
+}
+
+fn move_mouse_smooth(target: CGPoint) -> Result<()> {
+    let source = event_source()?;
+    let start = current_mouse_location(&source)?;
+
+    for step in 1..=MOVE_STEPS {
+        let t = step as f64 / MOVE_STEPS as f64;
+        let x = start.x + (target.x - start.x) * t;
+        let y = start.y + (target.y - start.y) * t;
+        let pt = CGPoint::new(x, y);
+        let ev = CGEvent::new_mouse_event(
+            source.clone(),
+            CGEventType::MouseMoved,
+            pt,
+            CGMouseButton::Left,
+        )
+        .map_err(|()| anyhow!("failed to create MouseMoved event"))?;
+        tag_and_post(&ev, CGEventFlags::CGEventFlagNull);
+        thread::sleep(MOVE_STEP_DELAY);
+    }
+    Ok(())
+}
+
+fn post_mouse_button(
+    source: &CGEventSource,
+    event_type: CGEventType,
+    point: CGPoint,
+    button: CGMouseButton,
+    click_state: i64,
+) -> Result<()> {
+    let ev = CGEvent::new_mouse_event(source.clone(), event_type, point, button)
+        .map_err(|()| anyhow!("failed to create mouse button event"))?;
+    ev.set_integer_value_field(EventField::MOUSE_EVENT_CLICK_STATE, click_state);
+    tag_and_post(&ev, CGEventFlags::CGEventFlagNull);
+    Ok(())
+}
+
+fn click_at(target: CGPoint) -> Result<()> {
+    move_mouse_smooth(target)?;
+    let source = event_source()?;
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseDown,
+        target,
+        CGMouseButton::Left,
+        1,
+    )?;
+    thread::sleep(CLICK_HOLD_DELAY);
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseUp,
+        target,
+        CGMouseButton::Left,
+        1,
+    )?;
+    Ok(())
+}
+
+fn double_click_at(target: CGPoint) -> Result<()> {
+    move_mouse_smooth(target)?;
+    let source = event_source()?;
+
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseDown,
+        target,
+        CGMouseButton::Left,
+        1,
+    )?;
+    thread::sleep(CLICK_HOLD_DELAY);
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseUp,
+        target,
+        CGMouseButton::Left,
+        1,
+    )?;
+
+    thread::sleep(DOUBLE_CLICK_GAP);
+
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseDown,
+        target,
+        CGMouseButton::Left,
+        2,
+    )?;
+    thread::sleep(CLICK_HOLD_DELAY);
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseUp,
+        target,
+        CGMouseButton::Left,
+        2,
+    )?;
+    Ok(())
+}
+
+fn right_click_at(target: CGPoint) -> Result<()> {
+    move_mouse_smooth(target)?;
+    let source = event_source()?;
+    post_mouse_button(
+        &source,
+        CGEventType::RightMouseDown,
+        target,
+        CGMouseButton::Right,
+        1,
+    )?;
+    thread::sleep(CLICK_HOLD_DELAY);
+    post_mouse_button(
+        &source,
+        CGEventType::RightMouseUp,
+        target,
+        CGMouseButton::Right,
+        1,
+    )?;
+    Ok(())
+}
+
+fn drag_between(start: CGPoint, end: CGPoint) -> Result<()> {
+    move_mouse_smooth(start)?;
+    let source = event_source()?;
+
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseDown,
+        start,
+        CGMouseButton::Left,
+        1,
+    )?;
+    thread::sleep(DRAG_HOLD_DELAY);
+
+    for step in 1..=MOVE_STEPS {
+        let t = step as f64 / MOVE_STEPS as f64;
+        let x = start.x + (end.x - start.x) * t;
+        let y = start.y + (end.y - start.y) * t;
+        let pt = CGPoint::new(x, y);
+        let ev = CGEvent::new_mouse_event(
+            source.clone(),
+            CGEventType::LeftMouseDragged,
+            pt,
+            CGMouseButton::Left,
+        )
+        .map_err(|()| anyhow!("failed to create LeftMouseDragged event"))?;
+        tag_and_post(&ev, CGEventFlags::CGEventFlagNull);
+        thread::sleep(MOVE_STEP_DELAY);
+    }
+
+    post_mouse_button(
+        &source,
+        CGEventType::LeftMouseUp,
+        end,
+        CGMouseButton::Left,
+        1,
+    )?;
+    Ok(())
+}
+
+fn scroll_at(target: CGPoint, dx: i32, dy: i32) -> Result<()> {
+    move_mouse_smooth(target)?;
+    let source = event_source()?;
+    // CoreGraphics scroll convention: positive wheel1 scrolls up, negative scrolls down;
+    // positive wheel2 scrolls left, negative scrolls right.
+    // Updraft protocol: dy > 0 scrolls down, dx > 0 scrolls right.
+    let wheel1 = dy.saturating_neg();
+    let wheel2 = dx.saturating_neg();
+    let ev = CGEvent::new_scroll_event(source, ScrollEventUnit::PIXEL, 2, wheel1, wheel2, 0)
+        .map_err(|()| anyhow!("failed to create scroll wheel event"))?;
+    tag_and_post(&ev, CGEventFlags::CGEventFlagNull);
+    Ok(())
+}
+
+fn post_unicode_text(text: &str) -> Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let source = event_source()?;
+    let mut utf16 = [0u16; 2];
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let (keycode, flags) = match char_to_key(ch) {
+            Some((code, true)) => (code, CGEventFlags::CGEventFlagShift),
+            Some((code, false)) => (code, CGEventFlags::CGEventFlagNull),
+            None => (0, CGEventFlags::CGEventFlagNull),
+        };
+        let units = ch.encode_utf16(&mut utf16);
+
+        // Construct all events before posting keyDown so an error mid-loop
+        // cannot leave a key or Shift modifier stuck down.
+        let down = CGEvent::new_keyboard_event(source.clone(), keycode, true)
+            .map_err(|()| anyhow!("failed to create unicode keyDown event"))?;
+        down.set_string_from_utf16_unchecked(units);
+
+        let up = CGEvent::new_keyboard_event(source.clone(), keycode, false)
+            .map_err(|()| anyhow!("failed to create unicode keyUp event"))?;
+        up.set_string_from_utf16_unchecked(units);
+
+        let clear = if flags != CGEventFlags::CGEventFlagNull {
+            let ev = CGEvent::new(source.clone())
+                .map_err(|()| anyhow!("failed to create FlagsChanged event"))?;
+            ev.set_type(CGEventType::FlagsChanged);
+            Some(ev)
+        } else {
+            None
+        };
+
+        tag_and_post(&down, flags);
+        tag_and_post(&up, CGEventFlags::CGEventFlagNull);
+        if let Some(clear) = clear {
+            tag_and_post(&clear, CGEventFlags::CGEventFlagNull);
+        }
+
+        if chars.peek().is_some() {
+            thread::sleep(TYPE_CHAR_DELAY);
+        }
+    }
+    Ok(())
+}
+
+fn post_key_combo(combo: KeyCombo) -> Result<()> {
+    let source = event_source()?;
+
+    let down = CGEvent::new_keyboard_event(source.clone(), combo.keycode, true)
+        .map_err(|()| anyhow!("failed to create keyDown event"))?;
+    tag_and_post(&down, combo.flags);
+
+    thread::sleep(KEY_HOLD_DELAY);
+
+    let up = CGEvent::new_keyboard_event(source.clone(), combo.keycode, false)
+        .map_err(|()| anyhow!("failed to create keyUp event"))?;
+    tag_and_post(&up, CGEventFlags::CGEventFlagNull);
+
+    if combo.flags != CGEventFlags::CGEventFlagNull {
+        let clear =
+            CGEvent::new(source).map_err(|()| anyhow!("failed to create FlagsChanged event"))?;
+        clear.set_type(CGEventType::FlagsChanged);
+        tag_and_post(&clear, CGEventFlags::CGEventFlagNull);
+    }
+
+    Ok(())
+}
+
+fn open_app(app: &str) -> Result<()> {
+    launch_app(app)?;
+    wait_until_frontmost(app, Duration::from_secs(5));
+    Ok(())
+}
+
+/// Initialize the shared workspace and resolve the default browser without opening a page.
+pub fn prepare_launches() {
+    autoreleasepool(|_| {
+        let ws = NSWorkspace::sharedWorkspace();
+        if let Some(url) = NSURL::URLWithString(&NSString::from_str("https://example.com")) {
+            let _ = ws.URLForApplicationToOpenURL(&url);
+        }
+    });
+}
+
+/// A standalone launch has no subsequent keystrokes that need focus.
+pub fn launch_app(app: &str) -> Result<()> {
+    if app.trim().is_empty() {
+        bail!("app name cannot be empty");
+    }
+    // Avoid starting a second process for known apps. Use Launch Services
+    // even when already running so closed windows reopen normally.
+    if let Some(id) = bundle_id(app) {
+        let opened = autoreleasepool(|_| {
+            let ws = NSWorkspace::sharedWorkspace();
+            ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(id))
+                .is_some_and(|url| ws.openURL(&url))
+        });
+        if opened {
+            return Ok(());
+        }
+    }
+    let output = ProcessCommand::new("/usr/bin/open")
+        .arg("-a")
+        .arg(app)
+        .output()
+        .with_context(|| format!("failed to invoke /usr/bin/open for app `{app}`"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "/usr/bin/open -a `{app}` failed ({}): {}",
+            output.status,
+            stderr.trim()
+        );
+    }
+    Ok(())
+}
+
+fn open_url(url: &str) -> Result<()> {
+    let before = front_app_line();
+    launch_url(url)?;
+    wait_for_url_frontmost(before.as_deref(), Duration::from_secs(3));
+    Ok(())
+}
+
+/// Ask Launch Services to open a web URL without waiting for browser focus.
+pub fn launch_url(url: &str) -> Result<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        bail!("url must start with http:// or https://");
+    }
+    autoreleasepool(|_| {
+        let target = NSURL::URLWithString(&NSString::from_str(url))
+            .context("Invalid web address")?;
+        if !NSWorkspace::sharedWorkspace().openURL(&target) {
+            bail!("macOS could not open the link");
+        }
+        Ok(())
+    })
+}
+
+/// Submit one link asynchronously. The callback confirms Launch Services accepted it.
+/// Never retry on timeout: a second launch could open a duplicate browser tab.
+pub async fn launch_link(url: &str) -> Result<()> {
+    use objc2_app_kit::{NSRunningApplication, NSWorkspaceOpenConfiguration};
+    use objc2_foundation::NSError;
+
+    if !url.starts_with("https://") {
+        bail!("Direct links require HTTPS");
+    }
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    autoreleasepool(|_| -> Result<()> {
+        let target = NSURL::URLWithString(&NSString::from_str(url))
+            .context("Invalid web address")?;
+        let completion = block2::RcBlock::new(move |app: *mut NSRunningApplication, error: *mut NSError| {
+            let _ = tx.try_send(error.is_null() && !app.is_null());
+        });
+        NSWorkspace::sharedWorkspace().openURL_configuration_completionHandler(
+            &target,
+            &NSWorkspaceOpenConfiguration::configuration(),
+            Some(&completion),
+        );
+        Ok(())
+    })?;
+    match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
+        Ok(Some(true)) => Ok(()),
+        Ok(Some(false)) => bail!("macOS could not open the link"),
+        _ => bail!("macOS did not confirm the link opened"),
+    }
+}
+
+fn bundle_id(app: &str) -> Option<&'static str> {
+    Some(match app {
+        "Calculator" => "com.apple.calculator",
+        "Safari" => "com.apple.Safari",
+        "Finder" => "com.apple.finder",
+        "Mail" => "com.apple.mail",
+        "Notes" => "com.apple.Notes",
+        "Messages" => "com.apple.MobileSMS",
+        "Calendar" => "com.apple.iCal",
+        "Reminders" => "com.apple.reminders",
+        "Music" => "com.apple.Music",
+        "Photos" => "com.apple.Photos",
+        "Maps" => "com.apple.Maps",
+        "FaceTime" => "com.apple.FaceTime",
+        "Contacts" => "com.apple.AddressBook",
+        "Preview" => "com.apple.Preview",
+        "TextEdit" => "com.apple.TextEdit",
+        "Terminal" => "com.apple.Terminal",
+        "System Settings" => "com.apple.systempreferences",
+        "App Store" => "com.apple.AppStore",
+        "Activity Monitor" => "com.apple.ActivityMonitor",
+        "Xcode" => "com.apple.dt.Xcode",
+        "Google Chrome" => "com.google.Chrome",
+        "Firefox" => "org.mozilla.firefox",
+        "Microsoft Edge" => "com.microsoft.edgemac",
+        "Visual Studio Code" => "com.microsoft.VSCode",
+        "Slack" => "com.tinyspeck.slackmacgap",
+        "Discord" => "com.hnc.Discord",
+        "Spotify" => "com.spotify.client",
+        "Zoom" => "us.zoom.xos",
+        "Notion" => "notion.id",
+        _ => return None,
+    })
+}
+
+fn is_browser_app_line(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    BROWSER_NAMES
+        .iter()
+        .any(|name| lower.contains(&format!("\"{}\"", name.to_lowercase())))
+}
+
+fn wait_for_url_frontmost(before: Option<&str>, timeout: Duration) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < timeout {
+        if let Some(current) = front_app_line() {
+            let changed = before.map(|prev| prev != current).unwrap_or(false);
+            if changed || is_browser_app_line(&current) {
+                std::thread::sleep(Duration::from_millis(250));
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `open -a` returns before a cold-launched app is in front, so keys typed
+/// right after it land in the previous app. Poll until the app leads.
+fn wait_until_frontmost(app: &str, timeout: Duration) {
+    let wanted = format!("\"{}\"", app.trim().to_lowercase());
+    let started = std::time::Instant::now();
+    while started.elapsed() < timeout {
+        if front_app_line().is_some_and(|line| line.to_lowercase().contains(&wanted)) {
+            // Give the new window a moment to take keyboard focus.
+            std::thread::sleep(Duration::from_millis(250));
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn front_app_line() -> Option<String> {
+    autoreleasepool(|_| {
+        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        // Preserve the quoted exact-name match used for focus checks.
+        Some(format!("\"{}\"", app.localizedName()?))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn executor_uses_shared_screen_bounds() {
+        let screen = MacScreen::new();
+        let shared = screen.shared_bounds();
+        let expected = DisplayBounds {
+            origin_x: 100.0,
+            origin_y: 50.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        *shared.lock().unwrap() = Some(expected);
+
+        let exec = MacExecutor::with_screen(&screen);
+        assert_eq!(exec.current_display_bounds(), expected);
+
+        let frame = Frame {
+            image: Vec::new(),
+            media_type: "image/jpeg".to_string(),
+            width: 1440,
+            height: 810,
+            ui: None,
+        };
+        let pt = exec.frame_px_to_point(720, 405, &frame).unwrap();
+        assert!((pt.x - 1060.0).abs() < 1e-6);
+        assert!((pt.y - 590.0).abs() < 1e-6);
+    }
+
+    struct FakeAx {
+        press_result: bool,
+        secure: bool,
+    }
+
+    #[async_trait]
+    impl AxClient for FakeAx {
+        async fn press(&self, _id: u32) -> Result<bool> {
+            Ok(self.press_result)
+        }
+
+        async fn focused_is_secure(&self) -> Result<bool> {
+            Ok(self.secure)
+        }
+    }
+
+    fn dummy_frame() -> Frame {
+        Frame {
+            image: Vec::new(),
+            media_type: "image/jpeg".to_string(),
+            width: 1280,
+            height: 800,
+            ui: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn press_fallback_picks_element_centre_when_ax_returns_false() {
+        let clicked: Arc<Mutex<Vec<CGPoint>>> = Arc::new(Mutex::new(Vec::new()));
+        let clicked_clone = Arc::clone(&clicked);
+
+        let mut elements = HashMap::new();
+        elements.insert(
+            7,
+            ElementRect {
+                x: 200.0,
+                y: 100.0,
+                w: 80.0,
+                h: 40.0,
+            },
+        );
+
+        let exec = MacExecutor::with_fake_ax(
+            Some(Arc::new(FakeAx {
+                press_result: false,
+                secure: false,
+            })),
+            elements,
+            Arc::new(move |pt| {
+                clicked_clone.lock().unwrap().push(pt);
+                Ok(())
+            }),
+        );
+
+        exec.run(&Command::Press { id: 7 }, &dummy_frame())
+            .await
+            .expect("press fallback should succeed");
+
+        let pts = clicked.lock().unwrap();
+        assert_eq!(pts.len(), 1);
+        assert!((pts[0].x - 240.0).abs() < 1e-6);
+        assert!((pts[0].y - 120.0).abs() < 1e-6);
+    }
+
+    #[tokio::test]
+    async fn press_fallback_picks_element_centre_when_ax_unavailable() {
+        let clicked: Arc<Mutex<Vec<CGPoint>>> = Arc::new(Mutex::new(Vec::new()));
+        let clicked_clone = Arc::clone(&clicked);
+
+        let mut elements = HashMap::new();
+        elements.insert(
+            3,
+            ElementRect {
+                x: 50.0,
+                y: 60.0,
+                w: 100.0,
+                h: 30.0,
+            },
+        );
+
+        let exec = MacExecutor::with_fake_ax(
+            None,
+            elements,
+            Arc::new(move |pt| {
+                clicked_clone.lock().unwrap().push(pt);
+                Ok(())
+            }),
+        );
+
+        exec.run(&Command::Press { id: 3 }, &dummy_frame())
+            .await
+            .expect("press without ax should click element centre");
+
+        {
+            let pts = clicked.lock().unwrap();
+            assert_eq!(pts.len(), 1);
+            assert!((pts[0].x - 100.0).abs() < 1e-6);
+            assert!((pts[0].y - 75.0).abs() < 1e-6);
+        }
+
+        let err = exec
+            .run(&Command::Press { id: 999 }, &dummy_frame())
+            .await
+            .expect_err("unknown id should error");
+        assert!(err.to_string().contains("unknown UI element id 999"));
+    }
+
+    #[tokio::test]
+    async fn type_refuses_when_focused_field_is_secure() {
+        let exec = MacExecutor::with_fake_ax(
+            Some(Arc::new(FakeAx {
+                press_result: true,
+                secure: true,
+            })),
+            HashMap::new(),
+            Arc::new(|_| Ok(())),
+        );
+
+        let err = exec
+            .run(
+                &Command::Type {
+                    text: "hunter2".to_string(),
+                },
+                &dummy_frame(),
+            )
+            .await
+            .expect_err("typing into secure field must be refused");
+
+        assert_eq!(err.to_string(), PASSWORD_REFUSAL_MSG);
+    }
+}

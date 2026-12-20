@@ -1,0 +1,16 @@
+mod executor;
+mod keys;
+pub mod live;
+pub mod permissions;
+mod screen;
+pub mod stopkey;
+
+/// Magic tag written to `EventField::EVENT_SOURCE_USER_DATA` on every synthetic event
+/// posted by [`MacExecutor`], so [`stopkey::watch`] ignores Updraft's own input.
+pub(crate) const UPDRAFT_EVENT_TAG: i64 = 0x5550_4452_4146_5401;
+
+pub use executor::{launch_app, launch_url, launch_link, prepare_launches, MacExecutor};
+pub use keys::{parse_key_combo, KeyCombo};
+pub use live::{LiveScreen, LiveSensors};
+pub use screen::{downscale_dimensions, map_px_to_pt, DisplayBounds, MacScreen, MAX_LONG_EDGE};
+pub use stopkey::{MouseArm, StopKeyGuard, StopReason, StopTriggers};

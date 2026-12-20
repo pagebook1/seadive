@@ -1,0 +1,853 @@
+/* Seadive shared UI styles — strictly using tokens from theme.css */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-size: var(--font-base);
+  -webkit-font-smoothing: antialiased;
+}
+
+html.transparent-page,
+body.transparent-body {
+  background: var(--transparent);
+  overflow: hidden;
+  user-select: none;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: var(--font-md);
+}
+
+.small-text {
+  font-size: var(--font-sm);
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* Badges / status pills */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-xs);
+  font-weight: 600;
+  letter-spacing: var(--tracking-badge);
+  background: var(--surface-raised);
+  color: var(--muted);
+  border: var(--hairline) solid var(--border);
+  white-space: nowrap;
+}
+
+.badge-positive {
+  background: var(--positive-soft);
+  color: var(--positive);
+  border-color: var(--positive);
+}
+
+.badge-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.badge-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.badge-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* Form controls */
+input[type="text"],
+select {
+  font: inherit;
+  font-size: var(--font-base);
+  color: var(--text);
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  outline: none;
+  transition: border-color 0.16s, background-color 0.16s;
+}
+
+input[type="text"]:focus,
+select:focus {
+  border-color: var(--focus);
+}
+
+/* Segmented control */
+.segmented {
+  display: inline-flex;
+  padding: var(--space-1);
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-pill);
+  gap: var(--space-1);
+}
+
+.segmented button {
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--transparent);
+  color: var(--muted);
+  font-size: var(--font-sm);
+  border: none;
+}
+
+.segmented button.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Toggle switch */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  flex-shrink: 0;
+}
+
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch-slider {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  transition: background-color 0.18s, border-color 0.18s;
+}
+
+.switch-slider::before {
+  content: "";
+  position: absolute;
+  height: var(--switch-thumb-size);
+  width: var(--switch-thumb-size);
+  left: var(--switch-thumb-offset);
+  top: var(--switch-thumb-offset);
+  background: var(--muted);
+  border-radius: var(--radius-pill);
+  transition: transform 0.18s, background-color 0.18s;
+}
+
+.switch input:checked + .switch-slider {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.switch input:checked + .switch-slider::before {
+  transform: translateX(var(--switch-thumb-travel));
+  background: var(--accent-contrast);
+}
+
+/* ==========================================================================
+   TASK BAR WINDOW (Floating Top-Centre Island)
+   ========================================================================== */
+.taskbar-root {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  height: 100%;
+  padding: var(--island-pad-top) var(--island-pad-x) var(--island-pad-bottom);
+}
+
+.taskbar-shell {
+  width: var(--island-width);
+  max-width: 100%;
+  min-height: var(--island-idle-height);
+  max-height: min(var(--island-max-height), 100%);
+  background: var(--island-sheen), var(--surface-glass);
+  backdrop-filter: blur(var(--backdrop-blur));
+  -webkit-backdrop-filter: blur(var(--backdrop-blur));
+  border: var(--hairline) solid var(--surface-glass-border);
+  border-radius: var(--island-radius-pill);
+  box-shadow: var(--island-shadow);
+  padding: var(--island-shell-pad-y) var(--island-shell-pad-x);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  transition:
+    border-radius var(--island-anim-duration) var(--island-anim-ease),
+    box-shadow var(--island-anim-duration) var(--island-anim-ease);
+}
+
+.taskbar-shell:focus-within {
+  box-shadow: var(--island-focus), var(--island-shadow);
+}
+
+.taskbar-shell.expanded {
+  border-radius: var(--island-radius-expanded);
+}
+
+.island-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  min-height: 0;
+  opacity: 0;
+  margin-top: 0;
+  transition:
+    grid-template-rows var(--island-anim-duration) var(--island-anim-ease),
+    opacity var(--island-anim-duration) var(--island-anim-ease),
+    margin-top var(--island-anim-duration) var(--island-anim-ease);
+}
+
+.island-drawer.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin-top: var(--space-3);
+}
+
+.island-drawer-inner {
+  min-height: 0;
+  max-height: var(--island-body-max-height);
+  overflow-x: hidden;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.taskbar-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--icon-btn-size);
+}
+
+.brand-mark {
+  width: var(--brand-mark-size);
+  height: var(--brand-mark-size);
+  flex-shrink: 0;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.brand-mark svg {
+  width: 100%;
+  height: 100%;
+}
+
+input.taskbar-input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  background: var(--transparent);
+  border: none;
+  font-size: var(--font-lg);
+  padding: var(--space-2) var(--space-1);
+  color: var(--heading);
+  caret-color: var(--accent);
+}
+
+.taskbar-input::placeholder {
+  color: var(--muted);
+}
+
+.icon-btn {
+  width: var(--icon-btn-size);
+  height: var(--icon-btn-size);
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: var(--hairline) solid var(--border);
+  flex-shrink: 0;
+}
+
+.icon-btn svg {
+  width: var(--mic-icon-size);
+  height: var(--mic-icon-size);
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.icon-btn.recording, .icon-btn.recording:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: var(--danger);
+  box-shadow: var(--dot-halo) var(--danger-soft);
+}
+
+/* Waveform */
+.waveform {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--waveform-height);
+  padding: 0 var(--space-2);
+}
+
+.waveform-bar {
+  width: var(--waveform-bar-width);
+  height: var(--waveform-bar-min-height);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: height 0.05s linear;
+}
+
+/* Progress shimmer & live step status */
+.status-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--hairline) solid var(--border);
+}
+
+.status-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-md);
+  color: var(--text);
+}
+
+.status-text {
+  flex: 1;
+  min-width: 0;
+  line-height: var(--island-line-height);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.shimmer-track {
+  position: relative;
+  height: var(--shimmer-height);
+  width: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+
+.shimmer-bar {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--transparent), var(--shimmer-highlight), var(--accent), var(--transparent));
+  animation: seadive-shimmer 1.3s ease-in-out infinite;
+}
+
+@keyframes seadive-shimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+
+/* Agent warning notice */
+.warning-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  border: var(--hairline) solid var(--warning);
+  font-size: var(--font-sm);
+  color: var(--text);
+}
+
+.warning-text {
+  flex: 1;
+  min-width: 0;
+  line-height: var(--island-line-height);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.warning-dismiss {
+  width: var(--notice-dismiss-size);
+  height: var(--notice-dismiss-size);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--transparent);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.warning-dismiss:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--heading);
+}
+
+/* Confirm sheet inside expanded task bar */
+.confirm-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  border: var(--hairline) solid var(--warning);
+}
+
+.confirm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.confirm-title {
+  font-size: var(--font-md);
+  font-weight: 600;
+  color: var(--heading);
+}
+
+#confirm-cmd {
+  overflow-wrap: anywhere;
+}
+
+.confirm-reason {
+  font-size: var(--font-md);
+  color: var(--text);
+  line-height: var(--island-line-height);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* ==========================================================================
+   AGENT CURSOR OVERLAY
+   ========================================================================== */
+.overlay-stage {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.agent-cursor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: var(--cursor-size);
+  height: var(--cursor-size);
+  margin-left: var(--cursor-offset-x);
+  margin-top: var(--cursor-offset-y);
+  opacity: 0;
+  transform: translate3d(
+    calc(var(--cursor-x, var(--cursor-offscreen-units)) * var(--hairline)),
+    calc(var(--cursor-y, var(--cursor-offscreen-units)) * var(--hairline)),
+    0
+  );
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  filter: drop-shadow(var(--shadow-glow));
+}
+
+.agent-cursor.visible {
+  opacity: 1;
+}
+
+.click-ripple {
+  position: fixed;
+  left: calc(var(--ripple-x, 0) * var(--hairline));
+  top: calc(var(--ripple-y, 0) * var(--hairline));
+  width: var(--ripple-size);
+  height: var(--ripple-size);
+  margin-left: var(--ripple-offset);
+  margin-top: var(--ripple-offset);
+  border-radius: var(--radius-pill);
+  border: var(--ripple-border-width) solid var(--cursor-ring);
+  background: var(--accent-soft);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.click-ripple.animate {
+  animation: seadive-ripple 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes seadive-ripple {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+/* ==========================================================================
+   STANDARD WINDOWS (Onboarding, Settings, History)
+   ========================================================================== */
+.page-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: var(--space-6);
+  gap: var(--space-5);
+  overflow-y: auto;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.page-title-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.setting-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.setting-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.setting-label strong {
+  color: var(--heading);
+  font-size: var(--font-base);
+}
+
+/* Onboarding */
+.step-dots {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.step-dot {
+  width: var(--step-dot-size);
+  height: var(--step-dot-size);
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  transition: width 0.2s, background-color 0.2s;
+}
+
+.step-dot.active {
+  width: var(--step-dot-active-width);
+  background: var(--accent);
+}
+
+.step-dot.done {
+  background: var(--positive);
+}
+
+.onboarding-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-5);
+}
+
+.onboarding-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.perm-status-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-raised);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.onboarding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: var(--space-3);
+  border-top: var(--hairline) solid var(--border);
+}
+
+/* History split view */
+.history-layout {
+  display: grid;
+  grid-template-columns: var(--history-sidebar-width) 1fr;
+  height: 100%;
+  overflow: hidden;
+}
+
+.history-sidebar {
+  display: flex;
+  flex-direction: column;
+  border-right: var(--hairline) solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.history-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-4);
+  border-bottom: var(--hairline) solid var(--border);
+}
+
+.history-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.history-item {
+  width: 100%;
+  text-align: left;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--transparent);
+  border: var(--hairline) solid var(--transparent);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.history-item:hover {
+  background: var(--surface-hover);
+}
+
+.history-item.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.history-item-title {
+  font-weight: 600;
+  color: var(--heading);
+  font-size: var(--font-md);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-xs);
+  color: var(--muted);
+}
+
+.history-detail {
+  padding: var(--space-6);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.step-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.step-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  background: var(--surface);
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.step-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.step-thumb {
+  width: var(--step-thumb-width);
+  border-radius: var(--radius-sm);
+  border: var(--hairline) solid var(--border);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--space-2);
+  padding: var(--space-8);
+  color: var(--muted);
+  height: 100%;
+}
+
+/* ==========================================================================
+   COMPACT TASK PILL (top-right while a task runs or confirms)
+   ========================================================================== */
+.taskbar-shell.compact {
+  width: var(--island-compact-width);
+  min-height: var(--island-compact-height);
+  padding: var(--island-compact-pad-y) var(--island-compact-pad-x);
+  border-radius: var(--island-compact-radius);
+  justify-content: center;
+}
+
+.taskbar-shell.compact .taskbar-row {
+  display: none;
+}
+
+.compact-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.compact-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-md);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-dot {
+  width: var(--status-dot-size);
+  height: var(--status-dot-size);
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  flex-shrink: 0;
+  box-shadow: var(--dot-halo) var(--accent-glow);
+  margin-inline: var(--space-1);
+  animation: seadive-dot-pulse var(--status-dot-pulse-duration) ease-in-out infinite;
+}
+
+.status-dot.listening {
+  box-shadow: var(--dot-halo) var(--danger-soft);
+  background: var(--danger);
+}
+
+@keyframes seadive-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: var(--status-dot-pulse-opacity); }
+}
+
+.taskbar-shell.island-enter {
+  animation: seadive-island-enter var(--island-anim-duration) var(--island-anim-ease);
+}
+
+@keyframes seadive-island-enter {
+  from {
+    opacity: 0;
+    transform: scale(var(--island-enter-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Critical warnings shown on the compact pill line */
+.compact-text.warning {
+  color: var(--warning);
+}
+
+.status-dot.warning {
+  box-shadow: var(--dot-halo) var(--warning-soft);
+  background: var(--warning);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskbar-shell.island-enter, .status-dot, .shimmer-bar, .click-ripple.animate {
+    animation: none;
+  }
+  .island-drawer, .taskbar-shell, .agent-cursor, button {
+    transition: none;
+  }
+}

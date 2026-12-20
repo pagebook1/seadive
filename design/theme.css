@@ -1,0 +1,212 @@
+/* Native Seadive artwork. resvg reads these rules when it builds the icons. */
+.sea-sky { stop-color: #24cbd1; }
+.sea-blue { stop-color: #0267b6; }
+.sea-deep { stop-color: #042254; }
+.sea-crest { stop-color: #ffffff; }
+.sea-mist { stop-color: #d8fffa; }
+.sea-spray { stop-color: #48f3e4; }
+.sea-rim { stroke: #ffffff; }
+.sea-foam { fill: #ffffff; }
+.sea-shadow { fill: #041b56; }
+
+/* Shared Seadive palette and controls. */
+:root {
+  color-scheme: dark;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 14px;
+  --page:#0c121a; --surface:#141f2a; --surface-raised:#1d2c39; --surface-hover:#273a49;
+  --border:#2a3946; --border-strong:#415565;
+  --text:#e1ebf3; --heading:#f6fbff; --muted:#a3b6c5;
+  --accent:#69e0db; --accent-strong:#8cece8; --accent-soft:#153c44; --accent-contrast:#052832;
+  --positive:#62dab0; --warning:#f3c579; --danger:#ff8c95; --danger-strong:#ffa6ac; --focus:var(--accent);
+  --shadow: rgba(0,8,20,.3);
+  --radius-sm:9px; --radius-md:13px; --radius-lg:16px;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --page:#f1f5f8; --surface:#ffffff; --surface-raised:#edf3f7; --surface-hover:#e2ecf2;
+  --border:#d9e3ea; --border-strong:#b9c9d5;
+  --text:#223444; --heading:#0a1e30; --muted:#526778;
+  --accent:#006c85; --accent-strong:#005971; --accent-soft:#d8f1f4; --accent-contrast:#ffffff;
+  --positive:#116e54; --warning:#85560b; --danger:#ad3143; --danger-strong:#942236; --focus:var(--accent);
+  --shadow: rgba(10,36,57,.12);
+}
+body { margin:0; background:var(--page); color:var(--text); }
+h1,h2,h3 { color:var(--heading); margin:0 0 8px; line-height:1.2; }
+h1 { font-size:26px; } h2 { font-size:20px; } h3 { font-size:16px; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background:var(--surface-raised); padding:2px 6px; border-radius:var(--radius-sm); }
+button { font:inherit; font-weight:550; cursor:pointer; border:1px solid transparent; transition:background-color .16s, border-color .16s, transform .18s; }
+button:disabled { opacity:.48; cursor:not-allowed; }
+button:focus-visible, .switch input:focus-visible + .switch-slider { outline:2px solid var(--focus); outline-offset:2px; }
+.primary,.secondary,.danger-button { min-height:38px; padding:10px 15px; border-radius:var(--radius-sm); font-size:13px; }
+.primary { background:var(--accent); color:var(--accent-contrast); box-shadow:var(--shadow-sm); }
+.primary:hover:not(:disabled) { background:var(--accent-strong); transform:translateY(-1px); }
+.secondary { background:var(--surface-raised); color:var(--text); border-color:var(--border-strong); }
+.secondary:hover:not(:disabled) { background:var(--surface-hover); border-color:var(--accent); transform:translateY(-1px); }
+.danger-button { background:var(--danger); color:var(--accent-contrast); }
+.danger-button:hover:not(:disabled) { background:var(--danger-strong); transform:translateY(-1px); }
+.small { min-height:34px; padding:8px 12px; font-size:12px; }
+.card { padding:20px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:0 1px 4px -2px var(--shadow); }
+.card-raised { background:var(--surface-raised); }
+
+/* Floating island, voice input, overlay cursor and layout */
+:root {
+  --transparent: transparent;
+  --surface-glass: rgba(13, 24, 35, .95);
+  --surface-glass-border: rgba(213, 245, 255, .22);
+  --glass-tint: rgba(109, 233, 230, .09);
+  --backdrop-blur: 22px;
+  --accent-glow: rgba(74, 220, 218, .23);
+  --positive-soft: color-mix(in srgb, var(--positive) 12%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning) 12%, transparent);
+  --danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
+  --shimmer-highlight: color-mix(in srgb, var(--accent) 35%, transparent);
+  --cursor-fill: #018fa9;
+  --cursor-stroke: #f5ffff;
+  --cursor-ring: rgba(5, 197, 211, .72);
+
+  --font-xs: 11px;
+  --font-sm: 12px;
+  --font-md: 13px;
+  --font-base: 14px;
+  --font-lg: 16px;
+  --font-xl: 20px;
+  --font-2xl: 24px;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-xl: 20px;
+  --radius-pill: 9999px;
+
+  --shadow-sm: 0 2px 8px var(--shadow);
+  --shadow-md: 0 8px 24px var(--shadow);
+  --shadow-lg: 0 16px 40px var(--shadow);
+  --shadow-glow: 0 0 20px var(--accent-glow);
+
+  --hairline: 1px;
+  --tracking-badge: 0.02em;
+
+  --switch-width: 42px;
+  --switch-height: 24px;
+  --switch-thumb-size: 16px;
+  --switch-thumb-offset: 3px;
+  --switch-thumb-travel: 18px;
+
+  --brand-mark-size: 30px;
+  --mic-icon-size: 19px;
+  --button-inset: 6px;
+  --stop-corner: 2px;
+  --dot-halo: 0 0 0 4px;
+  --island-focus: inset 0 0 0 1px var(--accent-glow);
+  --island-sheen: linear-gradient(105deg, var(--glass-tint), transparent 40%);
+  --icon-btn-size: 36px;
+  --waveform-height: 28px;
+  --waveform-bar-width: 3px;
+  --waveform-bar-min-height: 6px;
+  --shimmer-height: 3px;
+  --notice-dismiss-size: 22px;
+
+  --cursor-size: 28px;
+  --cursor-offset-x: -4px;
+  --cursor-offset-y: -3px;
+  --cursor-offscreen-units: -100;
+  --ripple-size: 44px;
+  --ripple-offset: -22px;
+  --ripple-border-width: 2px;
+
+  --step-dot-size: 8px;
+  --step-dot-active-width: 24px;
+  --history-sidebar-width: 290px;
+  --step-thumb-width: 180px;
+
+  --island-width: 560px;
+  --island-idle-height: 64px;
+  --island-max-height: 360px;
+  --island-body-max-height: 260px;
+  --island-gap: 10px;
+  --island-pad-top: 2px;
+  --island-pad-x: 8px;
+  --island-pad-bottom: 10px;
+  --island-shell-pad-x: 14px;
+  --island-shell-pad-y: 12px;
+  --island-radius-pill: 32px;
+  --island-radius-expanded: 22px;
+  --island-shadow: 0 4px 8px -2px var(--shadow), 0 1px 3px var(--shadow);
+  --island-anim-duration: 220ms;
+  --island-anim-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --island-line-height: 1.45;
+}
+
+:root[data-theme="light"] {
+  --surface-glass: rgba(255, 255, 255, .96);
+  --surface-glass-border: rgba(18, 50, 72, .18);
+  --glass-tint: rgba(62, 205, 218, .12);
+  --accent-glow: rgba(0, 129, 147, .17);
+}
+
+/* ---- Compact task island & live listening tokens ---- */
+:root {
+  --island-compact-width: 300px;
+  --island-compact-height: 44px;
+  --island-compact-pad-x: 12px;
+  --island-compact-pad-y: 6px;
+  --island-compact-radius: 22px;
+  --status-dot-size: 8px;
+}
+
+/* ---- Compact island controls & motion ---- */
+:root {
+  --island-compact-button-height: 28px;
+  --island-enter-scale: 0.96;
+  --status-dot-pulse-duration: 1.2s;
+  --status-dot-pulse-opacity: 0.45;
+}
+
+/* Island controls share a height, including the changing direct-action label. */
+.run-task {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--icon-btn-size);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  box-shadow: none;
+}
+.run-task::after {
+  content: "↵";
+  font-size: var(--font-lg);
+  opacity: .8;
+}
+
+.compact-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--button-inset);
+  min-height: var(--island-compact-button-height);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-sm);
+  flex-shrink: 0;
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+.compact-stop::before {
+  content: "";
+  width: var(--status-dot-size);
+  height: var(--status-dot-size);
+  border-radius: var(--stop-corner);
+  background: currentColor;
+}
+.compact-stop:hover:not(:disabled) {
+  color: var(--accent-contrast);
+  background: var(--danger);
+  transform: none;
+}

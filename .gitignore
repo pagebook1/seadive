@@ -1,0 +1,14 @@
+/target
+.DS_Store
+helper/.build/
+/app/gen/
+/icm/
+.env
+.env.*
+*.p12
+*.key
+*.pem
+*.sqlite*
+*.wav
+*.aiff
+github-speech.json

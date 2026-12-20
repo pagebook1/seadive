@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Seadive listens while you hold the shortcut so you can give it tasks by voice.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Seadive turns your voice into text on this Mac. Audio never leaves your computer.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Seadive looks at your screen so Claude can see what to click.</string>
+</dict>
+</plist>

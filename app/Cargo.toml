@@ -1,0 +1,60 @@
+[package]
+name = "updraft-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "updraft_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "updraft-app"
+path = "src/main.rs"
+
+[dependencies]
+updraft-protocol = { workspace = true }
+updraft-brain = { workspace = true }
+updraft-os = { workspace = true }
+updraft-voice = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tauri = { version = "2", features = ["tray-icon", "macos-private-api", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+resvg = "0.44"
+
+[dev-dependencies]
+hound = "3.5.1"
+tempfile = "3"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[[test]]
+name = "quick"
+path = "../tests/quick.rs"
+
+[[test]]
+name = "direct_voice"
+path = "../tests/direct_voice.rs"
+
+[[test]]
+name = "speech_replay"
+path = "../tests/speech_replay.rs"
