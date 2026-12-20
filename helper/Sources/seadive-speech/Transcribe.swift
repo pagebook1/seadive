@@ -1,4 +1,5 @@
-import AVFAudio
+@preconcurrency import AVFAudio
+import os
 import Foundation
 import Speech
 
@@ -122,12 +123,15 @@ struct Transcribe {
               let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
             throw Failure("Could not prepare speech audio conversion.")
         }
-        var supplied = false
+        let supplied = OSAllocatedUnfairLock(initialState: false)
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            inputStatus.pointee = supplied ? .endOfStream : .haveData
-            defer { supplied = true }
-            return supplied ? nil : buffer
+            let first = supplied.withLock { sent in
+                defer { sent = true }
+                return !sent
+            }
+            inputStatus.pointee = first ? .haveData : .endOfStream
+            return first ? buffer : nil
         }
         if let error { throw error }
         guard status != .error, output.frameLength > 0 else {
