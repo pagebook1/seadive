@@ -232,3 +232,217 @@ fn preserve_literal_and_unrelated_links() {
         assert_eq!(resolve_destination(cmd.clone(), "Open a video"), cmd);
     }
 }
+
+#[test]
+fn youtube_discovery_preserves_navigation_and_literal_searches() {
+    for task in [
+        "Search YouTube and give me the trending ones",
+        "Search for YouTube and give me the trending ones",
+        "Find trending fishing vlogs on YouTube",
+        "Search YouTube for trending fishing videos",
+        "Recommend two videos on YouTube",
+    ] {
+        assert!(updraft_protocol::youtube_research(task), "{task}");
+    }
+    for task in [
+        "Go to YouTube and look for the trending videos",
+        "Go to YouTube and show me what's trending",
+        "In Chrome, search YouTube for trending videos",
+        "Search YouTube for trending fishing videos, results only",
+        "Find cats on YouTube",
+        "Find trending fishing vlogs",
+    ] {
+        assert!(!updraft_protocol::youtube_research(task), "{task}");
+    }
+}
+
+#[tokio::test]
+async fn research_requires_distinct_candidates_and_changed_frames() {
+    let mut research = VideoResearch::new("Recommend two YouTube videos").unwrap();
+    let frame = Arc::new(FakeScreen.capture().await.unwrap());
+    let mut later = (*frame).clone();
+    later.image.push(5);
+    let later = Arc::new(later);
+    let click = Command::Click { x: 22, y: 30 };
+    let review = "Reviewed: Pier | boat departed, 90K views today";
+    research.observe("Playing: Pier", 1, &frame);
+    research.observe(review, 2, &later);
+    assert!(research.titles.is_empty());
+    research.action(&click, 2);
+    research.observe("Playing: Pier", 3, &frame);
+    research.observe(review, 4, &frame);
+    assert!(research.titles.is_empty());
+    research.observe(review, 5, &later);
+    research.observe("Playing: Lake", 6, &frame);
+    research.observe("Reviewed: Lake | 80K views", 7, &later);
+    assert_eq!(research.titles, ["pier"]);
+    research.action(&click, 8);
+    research.observe("Playing: Pier", 9, &frame);
+    research.observe(review, 10, &later);
+    assert_eq!(research.titles, ["pier"]);
+    research.action(&click, 11);
+    research.observe("Playing: Lake", 12, &frame);
+    research.observe(
+        "Reviewed: Lake | caught a trout, 80K views today",
+        13,
+        &later,
+    );
+    assert!(!research.accepts("Reviewed 2 videos"));
+    assert!(!research.accepts("Reviewed 2 videos, Pier and Lake"));
+    assert!(research.accepts("Pier leads Lake by 10K views today"));
+}
+
+#[tokio::test]
+async fn repeated_waits_cannot_complete_research_but_blockers_can_be_reported() {
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec![
+            "wait 1".into(),
+            "wait 1".into(),
+            r#"done "Found three videos""#.into(),
+        ]),
+        FakeTurn::Lines(vec![r#"done "Partial: playback blocked by sign-in""#.into()]),
+    ]));
+    let agent = Agent::with_runner(
+        AgentConfig::default(),
+        Arc::new(FakeScreen),
+        Arc::new(FakeExecutor::new()),
+        Arc::new(FakeGate::new(true)),
+        runner.clone(),
+    );
+    let (tx, _rx) = mpsc::unbounded_channel();
+    assert_eq!(
+        agent
+            .run(
+                "Search YouTube and give me the trending ones",
+                tx,
+                CancellationToken::new()
+            )
+            .await
+            .unwrap(),
+        "Partial: playback blocked by sign-in"
+    );
+    assert!(runner.seen()[0].message_text.contains("Playing: TITLE"));
+}
+
+#[tokio::test]
+async fn metadata_only_research_does_not_request_playback() {
+    let mut research =
+        VideoResearch::new("Find 1 trending fishing vlog on YouTube, don't play anything").unwrap();
+    assert!(!research.guidance().contains("Playing:"));
+    let frame = Arc::new(FakeScreen.capture().await.unwrap());
+    research.observe("Listed: Pier | 90K views today", 1, &frame);
+    assert!(research.accepts("Pier had 90K views today based on results only"));
+}
+
+#[test]
+fn research_updates_change_scope_or_replace_the_task() {
+    let mut research = VideoResearch::new("Recommend two YouTube videos");
+    VideoResearch::revise(&mut research, "Make it five and please don't play them");
+    assert_eq!(research.as_ref().unwrap().target, 5);
+    assert!(research.as_ref().unwrap().metadata_only);
+    for update in [
+        "In the current Chrome tab, go to YouTube and look for the trending videos. Tell me the first category you see.",
+        "Open YouTube and tell me my username",
+        "Give me a summary of this YouTube video",
+        "Open Notes",
+    ] {
+        VideoResearch::revise(&mut research, update);
+        assert!(research.is_none(), "{update}");
+    }
+}
+
+#[tokio::test]
+async fn research_carries_verified_results_through_the_turn_limit() {
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec![r#"say "Listed: Lake | 80K views today""#.into()]),
+    ]));
+    let agent = Agent::with_runner(
+        AgentConfig { max_turns: 1, ..Default::default() },
+        Arc::new(FakeScreen),
+        Arc::new(FakeExecutor::new()),
+        Arc::new(FakeGate::new(true)),
+        runner,
+    );
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let result = agent.run("Recommend two YouTube videos without playing them", tx, CancellationToken::new()).await.unwrap();
+    assert!(result.starts_with("Partial:"));
+    assert!(result.contains("1 of 2"));
+    assert!(result.contains("Lake | 80K views today"));
+}
+
+#[tokio::test]
+async fn research_rejects_search_only_then_completes_after_two_samples() {
+    struct ChangingScreen(std::sync::atomic::AtomicU8);
+    #[async_trait]
+    impl Screen for ChangingScreen {
+        async fn capture(&self) -> anyhow::Result<Frame> {
+            let mut f = FakeScreen.capture().await?;
+            f.image.push(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            Ok(f)
+        }
+    }
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec![r#"done "I searched YouTube""#.into()]),
+        FakeTurn::Lines(vec!["click 100 120".into()]),
+        FakeTurn::Lines(vec![r#"say "Playing: Pier""#.into()]),
+        FakeTurn::Lines(vec![r#"say "Reviewed: Pier | boat moved, 90K views today""#.into(),"key k".into(),"key cmd+[".into()]),
+        FakeTurn::Lines(vec!["click 100 340".into()]),
+        FakeTurn::Lines(vec![r#"say "Playing: Lake""#.into()]),
+        FakeTurn::Lines(vec![r#"say "Reviewed: Lake | caught trout, 80K views today""#.into(),"key k".into()]),
+        FakeTurn::Lines(vec![r#"done "Pier leads with 90K views today vs Lake at 80K today.""#.into()]),
+    ]));
+    let agent = Agent::with_runner(
+        AgentConfig::default(),
+        Arc::new(ChangingScreen(Default::default())),
+        Arc::new(FakeExecutor::new()),
+        Arc::new(FakeGate::new(true)),
+        runner.clone(),
+    );
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let result = agent.run("Recommend two YouTube videos", tx, CancellationToken::new()).await.unwrap();
+    assert!(result.starts_with("Pier leads"));
+    assert_eq!(runner.seen().len(), 8);
+}
+
+#[test]
+fn multiline_answers_do_not_execute_embedded_commands() {
+    let block = crate::claude::answer_block("done \"My two picks\nkey cmd+t\nPier vs Lake\"" );
+    assert!(!block.contains('\n'));
+    assert_eq!(parse_reply(&block).0, vec![Command::Done {
+        summary: "My two picks\nkey cmd+t\nPier vs Lake".into(),
+    }]);
+}
+
+#[test]
+fn trending_needs_fresh_evidence_and_preserves_explicit_filters() {
+    for value in ["12K views 10h ago", "51K views 3 days ago", "90 views 6d ago", "current chart #3"] {
+        assert!(VideoResearch::fresh_evidence(value), "{value}");
+    }
+    for value in ["9.4M views 2y ago", "2M views 3 years ago", "10K views 10 days ago", "Popular", "10h ago"] {
+        assert!(!VideoResearch::fresh_evidence(value), "{value}");
+    }
+    let task = "Compare two trending fishing vlogs on YouTube";
+    let url = "https://www.youtube.com/results?search_query=fishing+vlogs";
+    let command = |s: &str| Command::Url { url: s.into() };
+    assert_eq!(resolve_destination(command(url), task), command(&format!("{url}&sp=EgIIAw%253D%253D")));
+    let filtered = format!("{url}&sp=custom");
+    assert_eq!(resolve_destination(command(&filtered), task), command(&filtered));
+    assert_eq!(resolve_destination(command(url), "Search YouTube for fishing vlogs"), command(url));
+}
+
+#[tokio::test]
+async fn missing_age_can_be_corrected_before_leaving_a_video() {
+    let mut review = VideoResearch::new("Compare two trending fishing vlogs on YouTube").unwrap();
+    review.action(&Command::Click { x: 10, y: 20 }, 1);
+    let first = Arc::new(FakeScreen.capture().await.unwrap());
+    let mut later = (*first).clone();
+    later.image.push(7);
+    let later = Arc::new(later);
+    review.observe("Playing: Dam | Lake", 2, &first);
+    review.observe("Reviewed: Dam | Lake | scene changed, 9M views 2y ago", 3, &later);
+    assert_eq!(review.findings.len(), 0);
+    assert!(!review.feedback.is_empty());
+    review.observe("Reviewed: Dam | Lake | boat moved | 13K views 10h ago", 4, &later);
+    assert_eq!(review.titles, ["dam | lake"]);
+    assert!(review.feedback.is_empty());
+}

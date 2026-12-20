@@ -186,6 +186,10 @@ pub fn run() {
                 );
             }
 
+            if std::env::args_os().any(|arg| arg == "--taskbar") {
+                state::show_taskbar(handle, true);
+            }
+
             // Show onboarding automatically on first launch.
             if !initial_settings.onboarding_completed || std::env::args_os().any(|arg| arg == "--setup") {
                 state::show_window(handle, "onboarding");

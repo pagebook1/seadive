@@ -35,6 +35,8 @@ fn common_requests_take_one_native_action() {
 fn instructions_that_need_context_keep_the_planner() {
     for task in [
         "Open Notes and summarize the latest note",
+        "Search GitHub for desktop assistants and compare the top three",
+        "Search Google for open source editors and give me the best ones",
         "Search for the selected text",
         "Go to YouTube and play the first result",
         "Open my bank and send money",
@@ -95,7 +97,7 @@ fn chrome_tab_intent_and_page_local_work() {
 }
 
 #[test]
-fn trending_is_a_destination_while_topic_searches_keep_the_query() {
+fn trending_chart_navigation_and_topic_research_are_distinct() {
     for task in [
         "Go to youtube.com and look for the trending videos.",
         "In Chrome, search YouTube for trending videos",
@@ -110,13 +112,32 @@ fn trending_is_a_destination_while_topic_searches_keep_the_query() {
             }
         );
     }
-    assert_eq!(
-        plan("search YouTube for trending fishing videos")
-            .unwrap()
-            .command,
-        Command::Url {
-            url: "https://www.youtube.com/results?search_query=trending%20fishing%20videos".into()
-        }
-    );
+    for task in [
+        "search YouTube for trending fishing videos",
+        "Search for YouTube and give me the trending ones",
+        "Find trending fishing vlogs on YouTube",
+        "In the current Chrome tab, compare three fishing videos on YouTube",
+    ] {
+        assert!(plan(task).is_none(), "{task}");
+        assert!(!updraft_app::intent::page_interaction(task), "{task}");
+    }
     assert!(plan("open YouTube and look for trending videos and play the first one").is_none());
+}
+
+#[test]
+fn explicit_tab_requests_and_keyboard_aliases() {
+    use updraft_app::intent::{creates_browser_surface, tab_mode, TabMode};
+    for task in [
+        "Search YouTube for dolphins in a new tab in Chrome",
+        "Use a new Google Chrome tab to search YouTube for dolphins",
+    ] {
+        assert_eq!(tab_mode(task), TabMode::New);
+        assert_eq!(plan(task).unwrap().browser, Some("Google Chrome"));
+    }
+    for combo in ["cmd+t", "Command + N", "meta+shift+t", "super+n"] {
+        assert!(creates_browser_surface(combo));
+    }
+    for combo in ["t", "cmd+left", "cmd+l", "cmd+shift+]", "n"] {
+        assert!(!creates_browser_surface(combo));
+    }
 }

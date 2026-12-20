@@ -139,8 +139,8 @@ use crate::intent::TabMode;
 
 async fn open_browser_link(url: &str, browser: Option<&str>, mode: TabMode) -> anyhow::Result<()> {
     let chrome = browser.map_or_else(updraft_os::chrome_is_default, |b| b == "Google Chrome");
-    if chrome && mode != TabMode::New && url.starts_with("https://") {
-        if updraft_os::navigate_chrome(url, mode == TabMode::Current).await? {
+    if chrome && url.starts_with("https://") {
+        if updraft_os::navigate_chrome_tracked(url, mode == TabMode::Current, mode == TabMode::New).await? {
             return Ok(());
         }
         if mode == TabMode::Current {
@@ -155,11 +155,21 @@ struct BrowserExecutor {
     browser: Option<&'static str>,
     mode: TabMode,
     in_page: bool,
+    chrome_navigation: bool,
+    manage_tabs: bool,
+    navigated: AtomicBool,
 }
 
 #[async_trait]
 impl Executor for BrowserExecutor {
     async fn run(&self, cmd: &Command, frame: &Frame) -> anyhow::Result<()> {
+        if self.manage_tabs {
+            if let Command::Key { combo } = cmd {
+                if crate::intent::creates_browser_surface(combo) {
+                    anyhow::bail!("Use a URL command to navigate. Seadive manages the requested Chrome tab.");
+                }
+            }
+        }
         if self.in_page {
             match cmd {
                 Command::Url { .. } => anyhow::bail!("Use the controls on the existing page. Do not navigate away."),
@@ -170,8 +180,17 @@ impl Executor for BrowserExecutor {
             }
         }
         if let Command::Url { url } = cmd {
-            if self.browser == Some("Google Chrome") && url.starts_with("https://") {
-                return open_browser_link(url, self.browser, self.mode).await;
+            if self.chrome_navigation && url.starts_with("https://") {
+                // A request for a new tab applies once, not to every research step.
+                if self.navigated.load(Ordering::Relaxed) {
+                    if !updraft_os::navigate_chrome_continuation(url).await? {
+                        anyhow::bail!("The Chrome tab for this task is no longer available. No other tab was changed.");
+                    }
+                } else {
+                    open_browser_link(url, self.browser, self.mode).await?;
+                }
+                self.navigated.store(true, Ordering::Relaxed);
+                return Ok(());
             }
         }
         self.inner.run(cmd, frame).await
@@ -564,6 +583,7 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
             if matches!(trimmed.trim_end_matches(['.', '!', '?']).to_ascii_lowercase().as_str(),
                 "forget recent tasks" | "clear task memory") {
                 memory.clear();
+                updraft_os::forget_chrome_tab();
                 drop(memory);
                 drop(active);
                 let _ = app.emit("agent", &AgentEvent::Finished {
@@ -721,7 +741,12 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                     let h = history_events.clone();
                     let summary = summary.clone();
                     let _ = tokio::task::spawn_blocking(move || {
-                        let _ = h.finish_task(task_id, "finished", &summary);
+                        let status = if summary.trim_start().to_ascii_lowercase().starts_with("partial:") {
+                            "partial"
+                        } else {
+                            "finished"
+                        };
+                        let _ = h.finish_task(task_id, status, &summary);
                     })
                     .await;
                 }
@@ -819,7 +844,9 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
         let browser = crate::intent::browser_request(&trimmed).map(|(browser, _)| browser);
         let mode = crate::intent::tab_mode(&trimmed);
         let in_page = crate::intent::page_interaction(&trimmed) && mode != TabMode::New;
-        let needs_chrome = browser == Some("Google Chrome") && mode != TabMode::New;
+        let chrome_navigation = browser.map_or_else(updraft_os::chrome_is_default, |b| b == "Google Chrome");
+        let needs_chrome = chrome_navigation && mode != TabMode::New
+            && (browser.is_some() || updraft_protocol::youtube_research(&trimmed));
         let focused = needs_chrome && !stop_token.is_cancelled()
             && tokio::task::spawn_blocking(updraft_os::focus_existing_chrome)
                 .await.unwrap_or(false);
@@ -830,6 +857,9 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                 browser,
                 mode,
                 in_page,
+                chrome_navigation,
+                manage_tabs: chrome_navigation && (browser.is_some() || updraft_protocol::youtube_research(&trimmed)),
+                navigated: AtomicBool::new(false),
             },
             arm: mouse_arm.clone(),
         });

@@ -29,6 +29,8 @@ const CHROME_TABS: &[&str] = &[
     "the current google chrome tab",
     "the current tab in chrome",
     "a new chrome tab",
+    "a new google chrome tab",
+    "a new tab in chrome",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +50,7 @@ pub fn tab_mode(task: &str) -> TabMode {
     } else {
         &lower[..task.trim_end_matches(['.', '!', '?']).len() - body.len()]
     };
-    if wrapper.contains("a new chrome tab") {
+    if wrapper.contains("a new ") {
         TabMode::New
     } else if CHROME_TABS.iter().any(|s| wrapper.contains(s)) {
         TabMode::Current
@@ -117,6 +119,16 @@ pub(crate) fn browser_request(task: &str) -> Option<(&'static str, &str)> {
 
 pub fn plan(text: &str) -> Option<DirectPlan> {
     let task = crate::agent_runner::validate_task_text(text).ok()?;
+    if updraft_protocol::youtube_research(&task) {
+        return None;
+    }
+    let lower = task.to_ascii_lowercase();
+    if [" and give me ", " and tell me ", " and compare ", " and summarize ",
+        " and recommend ", " and review ", " and verify ", " and rank "]
+        .iter().any(|request| lower.contains(request))
+    {
+        return None;
+    }
     let requested = browser_request(&task);
     let body = requested.map_or(task.as_str(), |(_, body)| body);
     if requested.is_some() && browser_request(body).is_some() {
@@ -164,6 +176,9 @@ pub fn with_memory(
     memory: &crate::memory::TaskMemory,
     now: std::time::Instant,
 ) -> Result<Option<DirectPlan>, String> {
+    if updraft_protocol::youtube_research(task) {
+        return Ok(None);
+    }
     let requested = browser_request(task);
     let body = requested.map_or(task, |(_, body)| body);
     if let Some(rewritten) = memory.resolve(body, now) {
@@ -220,10 +235,21 @@ pub fn page_interaction(task: &str) -> bool {
         ]
         .iter()
         .any(|verb| crate::quick::request(body).starts_with(verb));
+    if updraft_protocol::youtube_research(task) && !lower.contains("this page") {
+        return false;
+    }
     implicit_search
         || local
         || chrome_edit
         || tab_mode(task) == TabMode::Current
             && !body.starts_with("go to ")
             && !body.starts_with("open ")
+}
+
+/// Match the modifier aliases accepted by the macOS keyboard driver.
+pub fn creates_browser_surface(combo: &str) -> bool {
+    let normalized = combo.to_ascii_lowercase();
+    let mut parts = normalized.split('+').map(str::trim);
+    parts.clone().any(|part| matches!(part, "command" | "cmd" | "meta" | "super"))
+        && parts.any(|part| matches!(part, "t" | "n"))
 }

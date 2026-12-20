@@ -647,10 +647,27 @@ on eligible(oldAddress, destination, explicitCurrent)
     return explicitCurrent or ((current application's NSString's stringWithString:oldHost)'s isEqualToString:newHost) as boolean
 end eligible
 
+on matchesSite(actualAddress, expectedAddress, allowFamily)
+    set actualHost to my webHost(actualAddress)
+    set expectedHost to my webHost(expectedAddress)
+    if actualHost is missing value or expectedHost is missing value then return false
+    if allowFamily and (expectedHost is "youtube.com" or expectedHost ends with ".youtube.com") then
+        return actualHost is "youtube.com" or actualHost ends with ".youtube.com"
+    end if
+    return my unchanged(actualHost, expectedHost)
+end matchesSite
+
+on unchanged(actualAddress, expectedAddress)
+    return ((current application's NSString's stringWithString:actualAddress)'s isEqualToString:expectedAddress) as boolean
+end unchanged
+
 on run argv
     set payload to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
-    set destination to (current application's NSString's alloc()'s initWithData:payload encoding:4) as text
-    set explicitCurrent to item 1 of argv is "current"
+    set fields to paragraphs of ((current application's NSString's alloc()'s initWithData:payload encoding:4) as text)
+    set destination to item 1 of fields
+    set actionName to item 1 of argv
+    set explicitCurrent to actionName is "current"
+    if not my eligible("about:blank", destination, false) then return "skip"
     if application id "com.google.Chrome" is not running then return "skip"
     tell application id "com.google.Chrome"
         try
@@ -662,6 +679,38 @@ on run argv
         set win to front window
         if mode of win is not "normal" or minimized of win then return "skip"
         set winID to id of win
+        if (actionName is "auto" or actionName is "follow") and (count of fields) is 4 then
+            set {destText, ownerWindow, ownerTab, expectedAddress} to fields
+            repeat with candidate in windows
+                if (id of candidate as text) is ownerWindow and mode of candidate is "normal" and not minimized of candidate then
+                    set tabIDs to id of every tab of candidate
+                    repeat with pos from 1 to count of tabIDs
+                        if (item pos of tabIDs as text) is ownerTab then
+                            set chosen to tab pos of candidate
+                            if (id of chosen as text) is not ownerTab then return "skip"
+                            set originalAddress to URL of chosen
+                            if not my matchesSite(originalAddress, expectedAddress, actionName is "follow") then exit repeat
+                            set active tab index of candidate to pos
+                            set index of candidate to 1
+                            if (id of active tab of front window as text) is not ownerTab then error number -128
+                            if not my unchanged(URL of chosen, originalAddress) then error number -128
+                            set URL of chosen to destination
+                            activate
+                            return "matched " & ownerWindow & " " & ownerTab
+                        end if
+                    end repeat
+                    exit repeat
+                end if
+            end repeat
+        end if
+        if actionName is "follow" then return "skip"
+        if actionName is "new" or (actionName is "auto" and not my eligible(URL of active tab of win, destination, false)) then
+            if id of front window is not winID then return "skip"
+            set createdTab to make new tab at end of tabs of win with properties {URL:destination}
+            set createdID to id of createdTab
+            activate
+            return "owned " & (winID as text) & " " & (createdID as text)
+        end if
         set chosen to active tab of win
         set tabID to id of chosen
         set oldAddress to URL of chosen
@@ -672,7 +721,7 @@ on run argv
         end considering
         set URL of chosen to destination
         activate
-        return "sent"
+        return "matched " & (winID as text) & " " & (tabID as text)
     end tell
 end run
 "#;
@@ -680,13 +729,131 @@ end run
 /// Reuse Chrome's front normal tab only when appropriate. Only Ok(false)
 /// permits another launch. A timeout can occur after Chrome accepted the URL.
 pub async fn navigate_chrome(url: &str, explicit_current: bool) -> Result<bool> {
+    let mode = if explicit_current {
+        "current"
+    } else {
+        "same-host"
+    };
+    Ok(send_chrome(url, mode, None).await? != ChromeReply::Skipped)
+}
+
+struct TrackedTab {
+    created: bool,
+    launch: u64,
+    window: u64,
+    tab: u64,
+    address: String,
+    updated: std::time::Instant,
+}
+
+impl TrackedTab {
+    fn valid(&self, launch: Option<u64>, follow: bool) -> bool {
+        (self.created || follow)
+            && launch == Some(self.launch)
+            && self.updated.elapsed() < Duration::from_secs(15 * 60)
+    }
+}
+
+fn chrome_launch() -> Option<u64> {
+    autoreleasepool(|_| {
+        let apps = objc2_app_kit::NSRunningApplication::runningApplicationsWithBundleIdentifier(
+            &NSString::from_str("com.google.Chrome"),
+        );
+        if apps.count() != 1 {
+            return None;
+        }
+        Some(
+            apps.firstObject()?
+                .launchDate()?
+                .timeIntervalSinceReferenceDate()
+                .to_bits(),
+        )
+    })
+}
+
+// A later request or reset supersedes a pending reply, including after cancellation.
+static OWNER: Mutex<(u64, Option<TrackedTab>)> = Mutex::new((0, None));
+
+fn take_owner() -> (u64, Option<TrackedTab>) {
+    let mut state = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+    state.0 = state.0.wrapping_add(1);
+    (state.0, state.1.take())
+}
+
+pub fn forget_chrome_tab() {
+    take_owner();
+}
+
+/// Only tabs created by this process qualify for automatic cross-host reuse.
+/// Explicit requests supersede any prior tab. Never retry an uncertain write.
+pub async fn navigate_chrome_tracked(
+    url: &str,
+    explicit_current: bool,
+    new_tab: bool,
+) -> Result<bool> {
+    let mode = if explicit_current {
+        "current"
+    } else if new_tab {
+        "new"
+    } else {
+        "auto"
+    };
+    navigate_tracked(url, mode).await
+}
+
+/// Subsequent URL command in the same serialized task. Fail closed on a lost tab.
+pub async fn navigate_chrome_continuation(url: &str) -> Result<bool> {
+    navigate_tracked(url, "follow").await
+}
+
+async fn navigate_tracked(url: &str, mode: &str) -> Result<bool> {
+    let (generation, previous) = take_owner();
+    let launch = chrome_launch();
+    let owner =
+        previous.filter(|o| matches!(mode, "auto" | "follow") && o.valid(launch, mode == "follow"));
+    if mode == "follow" && owner.is_none() {
+        return Ok(false);
+    }
+    let reply = send_chrome(url, mode, owner.as_ref()).await?;
+    if let (ChromeReply::Tab(window, tab, created), Some(launch)) = (reply, launch) {
+        if chrome_launch() == Some(launch) {
+            let mut state = OWNER.lock().unwrap_or_else(|e| e.into_inner());
+            if state.0 == generation {
+                state.1 = Some(TrackedTab {
+                    created: created
+                        || owner.is_some_and(|o| o.created && o.window == window && o.tab == tab),
+                    launch,
+                    window,
+                    tab,
+                    // Retain just the destination authority, never paths or search terms.
+                    address: format!(
+                        "https://{}",
+                        url[8..].split(['/', '?', '#']).next().unwrap_or_default()
+                    ),
+                    updated: std::time::Instant::now(),
+                });
+            }
+        }
+    }
+    Ok(reply != ChromeReply::Skipped)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ChromeReply {
+    Skipped,
+    Tab(u64, u64, bool),
+}
+
+async fn send_chrome(url: &str, mode: &str, owner: Option<&TrackedTab>) -> Result<ChromeReply> {
     use std::process::Stdio;
     use tokio::io::AsyncWriteExt;
 
-    if !url.starts_with("https://") || url.contains(['\\', '\0']) || url.contains(char::is_whitespace) {
+    if !url.starts_with("https://")
+        || url.contains(['\\', '\0'])
+        || url.contains(char::is_whitespace)
+    {
         bail!("Expected a valid HTTPS address");
     }
-    let mode = if explicit_current { "current" } else { "same-host" };
     let mut child = tokio::process::Command::new("/usr/bin/osascript")
         .args(["-e", CHROME_SCRIPT, mode])
         .stdin(Stdio::piped())
@@ -698,14 +865,35 @@ pub async fn navigate_chrome(url: &str, explicit_current: bool) -> Result<bool> 
     let output = tokio::time::timeout(Duration::from_secs(10), async {
         let mut input = child.stdin.take().context("Missing Chrome input")?;
         input.write_all(url.as_bytes()).await?;
+        if let Some(owner) = owner {
+            let prior = format!("\n{}\n{}\n{}", owner.window, owner.tab, owner.address);
+            input.write_all(prior.as_bytes()).await?;
+        }
         drop(input);
         Ok::<_, anyhow::Error>(child.wait_with_output().await?)
     })
     .await
     .context("Chrome did not confirm navigation")??;
-    match (output.status.success(), output.stdout.as_slice()) {
-        (true, b"sent\n") => Ok(true),
-        (true, b"skip\n") => Ok(false),
+    parse_chrome_reply(output.status.success(), &output.stdout)
+}
+
+fn parse_chrome_reply(success: bool, stdout: &[u8]) -> Result<ChromeReply> {
+    match (success, stdout) {
+        (true, b"skip\n") => Ok(ChromeReply::Skipped),
+        (true, bytes) if bytes.starts_with(b"owned ") || bytes.starts_with(b"matched ") => {
+            let ids = std::str::from_utf8(bytes)?
+                .trim_end()
+                .split(' ')
+                .collect::<Vec<_>>();
+            let [kind, window, tab] = ids.as_slice() else {
+                bail!("Invalid Chrome response")
+            };
+            Ok(ChromeReply::Tab(
+                window.parse()?,
+                tab.parse()?,
+                *kind == "owned",
+            ))
+        }
         _ => bail!("Could not control Google Chrome. Check Automation in System Settings."),
     }
 }
@@ -996,3 +1184,8 @@ mod tests {
         assert_eq!(err.to_string(), PASSWORD_REFUSAL_MSG);
     }
 }
+
+
+#[cfg(test)]
+#[path = "../../../tests/tab_owner.rs"]
+mod tab_owner;

@@ -39,6 +39,279 @@ fn design_edit(task: &str) -> bool {
         && (!has(&["brainstorm"]) || lower.contains("and create") || lower.contains("and make"))
 }
 
+// The planner interprets pixels. Require separate observations across a real
+// frame change per selection; neither elapsed time nor a click proves playback.
+struct VideoResearch {
+    target: usize,
+    metadata_only: bool,
+    current_trends: bool,
+    selected: Option<u32>,
+    playing: Option<(String, Arc<Frame>)>,
+    titles: Vec<String>,
+    findings: Vec<String>,
+    feedback: String,
+}
+
+impl VideoResearch {
+    fn new(task: &str) -> Option<Self> {
+        if !updraft_protocol::youtube_research(task) {
+            return None;
+        }
+        let lower = task.to_ascii_lowercase().replace('’', "'");
+        let target = Self::count(&lower).unwrap_or_else(|| {
+            if [
+                "a video",
+                "a trending video",
+                "a vlog",
+                "a clip",
+                "the best video ",
+            ]
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+            {
+                1
+            } else {
+                3
+            }
+        });
+        Some(Self {
+            target,
+            metadata_only: Self::metadata_only(&lower),
+            current_trends: (lower.contains("trending") || lower.contains("viral"))
+                && !["last year", "last month", "this year", "all time", "this month", "in 20", "from 20"]
+                    .iter().any(|period| lower.contains(period)),
+            selected: None,
+            playing: None,
+            titles: vec![],
+            findings: vec![],
+            feedback: String::new(),
+        })
+    }
+
+    fn metadata_only(lower: &str) -> bool {
+        [
+            "don't play",
+            "do not play",
+            "without play",
+            "no play",
+            "never play",
+            "without autoplay",
+            "no auto-play",
+            "no autoplay",
+            "don't autoplay",
+            "do not autoplay",
+            "without watch",
+            "don't watch",
+            "do not watch",
+            "metadata only",
+            "titles only",
+            "links only",
+            "don't open",
+            "do not open",
+            "without opening",
+            "only titles",
+            "only links",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
+    }
+
+    fn count(lower: &str) -> Option<usize> {
+        let words: Vec<_> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let before = "top best find recommend compare me pick list only just the for make it";
+        let after = "videos vlogs clips trending ones";
+        for (i, word) in words.iter().enumerate() {
+            let next = words.get(i + 1).copied().unwrap_or("");
+            if matches!(next, "minutes" | "seconds" | "days" | "hours" | "year") {
+                continue;
+            }
+            if i > 0
+                && !before.split_whitespace().any(|w| w == words[i - 1])
+                && !after.split_whitespace().any(|w| w == next)
+            {
+                continue;
+            }
+            let names = "one two three four five six seven eight nine ten";
+            if let Some(n) = names
+                .split_whitespace()
+                .position(|w| w == *word)
+                .map(|n| n + 1)
+                .or_else(|| word.parse::<usize>().ok())
+                .filter(|n| *n > 0)
+            {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    // Preserve reviews for count and playback corrections. Re-evaluate the
+    // scope from scratch when a new request replaces the original task.
+    fn revise(current: &mut Option<Self>, update: &str) {
+        let lower = update.to_ascii_lowercase().replace('’', "'");
+        if let Some(active) = current {
+            if !lower.contains("youtube") && !lower.contains("you tube") {
+                let count = Self::count(&lower);
+                if let Some(n) = count {
+                    active.target = n;
+                }
+                if Self::metadata_only(&lower) {
+                    active.metadata_only = true;
+                    active.playing = None;
+                    return;
+                }
+                if count.is_some() || lower.contains("same tab") || lower.contains("this tab")
+                    || lower.contains("current tab") || lower.contains("keep going")
+                {
+                    return;
+                }
+            }
+        }
+        *current = Self::new(update);
+    }
+
+    fn guidance(&self) -> String {
+        let mode = if self.metadata_only {
+            r#"Stay on results, never start playback. For each visible result say "Listed: TITLE | observable trend evidence". Disclose metadata only."#
+        } else {
+            r#"Open each candidate individually in the same tab. Between videos use url with the same filtered search URL directly. Avoid alt+left, reopening Chrome and repeated Back clicks. On seeing actual playback, say "Playing: TITLE" alone to get another frame automatically. Check advancing time or changing scenes, excluding ads, spinners and previews. Only then say "Reviewed: TITLE | playback change and trend evidence". Use a consistent short unique title without punctuation or vertical bars. Never wait routinely."#
+        };
+        let freshness = if self.current_trends {
+            "For topical trends use the YouTube This week filter first (append &sp=EgIIAw%253D%253D to the results URL). Check recent high views per day. Ignore old, sponsored and unrelated results. In each evidence field include either the current chart rank as chart #N or views and the visible age like 3d ago or 10h ago. Carry this evidence from results into playback. If no recent data is visible, report Partial."
+        } else { "" };
+        let feedback = &self.feedback;
+        let next = match &self.playing {
+            Some((title, _)) => format!("Check the next frame of {title:?} now. Report Reviewed before pausing or navigating. Don't repeat Playing for the same sample."),
+            None if self.titles.len() >= self.target => "Return the comparison now using the verified findings.".into(),
+            None => "Only count videos you checked yourself. Pause each sample before leaving it.".into(),
+        };
+        format!("YouTube discovery. Reuse the current tab; for a new destination prefer url over cmd+t. Check {} distinct candidates. Recorded so far: {:?}. {freshness} {mode} {next} {feedback} Compare rank or views relative to upload age and topical relevance. Distinguish estimates from official charts. Reply in commands only. Write the final result on ONE physical line as done \"comparison here\" with no internal double quotes. Include each exact recorded title with numeric trend evidence and explain the comparison. If blocked or out of turns, use done starting with 'Partial:' and state the blocker and only verified findings.", self.target, self.findings)
+    }
+
+    fn action(&mut self, cmd: &Command, turn: u32) {
+        if matches!(
+            cmd,
+            Command::Click { .. } | Command::Press { .. } | Command::Double { .. }
+        ) || matches!(cmd, Command::Key{combo} if combo=="return" || combo=="enter")
+            || matches!(cmd, Command::Url{url} if url.contains("/watch?v=") || url.contains("/shorts/"))
+        {
+            self.selected = Some(turn);
+            self.playing = None;
+        } else if !matches!(cmd, Command::Move { .. })
+            && !matches!(cmd, Command::Key { combo } if combo == "k" || combo == "space")
+        {
+            self.selected = None;
+            self.playing = None;
+        }
+    }
+
+    fn fresh_evidence(evidence: &str) -> bool {
+        let lower = evidence.to_ascii_lowercase();
+        if lower.contains("chart") && (lower.contains('#') || lower.contains("rank"))
+            && lower.chars().any(|c| c.is_ascii_digit()) {
+            return true;
+        }
+        let words: Vec<_> = lower.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|s| !s.is_empty()).collect();
+        if !words.iter().any(|word| matches!(*word, "views" | "view" | "watching")) {
+            return false;
+        }
+        if words.contains(&"today") || words.contains(&"yesterday") { return true; }
+        words.windows(2).enumerate().any(|(i, pair)| {
+            if pair[1] != "ago" { return false; }
+            let unit = pair[0].trim_start_matches(|c: char| c.is_ascii_digit());
+            let mut number = &pair[0][..pair[0].len() - unit.len()];
+            if number.is_empty() && i > 0 { number = words[i - 1]; }
+            let Ok(n) = number.parse::<u32>() else { return false; };
+            match unit {
+                "h" | "hr" | "hrs" | "hour" | "hours" => n <= 168,
+                "d" | "day" | "days" => n <= 7,
+                "w" | "week" | "weeks" => n == 1,
+                "minute" | "minutes" | "min" | "mins" | "seconds" => true,
+                _ => false,
+            }
+        })
+    }
+
+    fn observe(&mut self, text: &str, turn: u32, frame: &Arc<Frame>) {
+        let Some((label, detail)) = text.split_once(':') else {
+            return;
+        };
+        let detail = detail.trim();
+        let label = label.trim();
+        if !self.metadata_only && label.eq_ignore_ascii_case("Playing") && self.selected.is_some_and(|t| t < turn) {
+            self.feedback.clear();
+            self.playing = Some((detail.into(), frame.clone()));
+            return;
+        }
+        if !label.eq_ignore_ascii_case(if self.metadata_only { "Listed" } else { "Reviewed" }) {
+            return;
+        }
+        let expected = self.playing.as_ref().and_then(|(name, _)| {
+            detail.strip_prefix(name.as_str())?.trim_start().strip_prefix('|').map(|rest| (name.as_str(), rest))
+        });
+        let Some((title, evidence)) = expected.or_else(|| detail.split_once('|')) else {
+            self.feedback = "Review missing its separator. Use exactly one line like say \"Reviewed: TITLE | boat moved, 13K views 10h ago\" with real data.".into();
+            return;
+        };
+        let title = title.trim().to_lowercase();
+        if title.is_empty() || evidence.trim().is_empty() || self.titles.contains(&title) {
+            return;
+        }
+        if !self.metadata_only {
+            let Some((name, before)) = &self.playing else {
+                self.feedback = "Playback not recorded. Select the video and send Playing alone on the next frame, then Reviewed on another frame.".into();
+                return;
+            };
+            if name.to_lowercase() != title || before.image == frame.image {
+                self.feedback = format!("Review missing a matching title or changed frame. Use exactly {name:?} and verify playback progress.");
+                return;
+            }
+        }
+        if self.current_trends && !Self::fresh_evidence(evidence) {
+            self.feedback = format!("Age or views missing for {title:?}. Reissue the evidence using the observed values in this format: 13K views 10h ago. Do not leave this candidate until recorded.");
+            return;
+        }
+        self.feedback.clear();
+        self.findings.push(detail.chars().take(512).collect());
+        self.titles.push(title);
+        self.playing = None;
+        self.selected = None;
+    }
+
+    fn accepts(&self, summary: &str) -> bool {
+        let lower = summary.trim().to_lowercase();
+        if lower.starts_with("partial:") {
+            return lower.split_whitespace().count() >= 4;
+        }
+        // A number in a title or a count of checked videos isn't trend evidence.
+        let mut evidence = lower;
+        let mut named = 0;
+        for title in &self.titles {
+            if evidence.contains(title) {
+                named += 1;
+                evidence = evidence.replace(title, " ");
+            }
+        }
+        named >= self.target
+            && evidence.chars().any(|c| c.is_ascii_digit())
+            && [
+                "views",
+                "rank",
+                "#",
+                "chart",
+                "like",
+                "watching",
+                "subscriber",
+            ]
+            .iter()
+            .any(|marker| evidence.contains(marker))
+    }
+}
+
 // Keep multi-step requests consistent with the direct YouTube shortcut.
 // Exact, explicitly supplied URLs remain literal.
 const TRENDING: &str = "https://charts.youtube.com/charts/TrendingVideos";
@@ -46,6 +319,12 @@ const TRENDING: &str = "https://charts.youtube.com/charts/TrendingVideos";
 fn resolve_destination(cmd: Command, task: &str) -> Command {
     if let Command::Url { url } = &cmd {
         let lower = task.to_ascii_lowercase();
+        if url.starts_with("https://www.youtube.com/results?search_query=")
+            && !url.contains(['&', '#']) && !lower.contains("youtube.com/results")
+            && VideoResearch::new(task).is_some_and(|r| r.current_trends)
+        {
+            return Command::Url { url: format!("{url}&sp=EgIIAw%253D%253D") };
+        }
         if matches!(url.trim_end_matches('/'), "https://www.youtube.com/feed/trending"
             | "https://youtube.com/feed/trending" | "https://charts.youtube.com")
             && lower.contains("youtube") && lower.contains("trending")
@@ -202,8 +481,10 @@ impl Agent {
         let mut reminder: Option<String> = None;
         let mut needs_settle = false;
         let mut verify_design = design_edit(task);
+        let mut research = VideoResearch::new(task);
         let mut attempted_edit = false;
         let mut reminded_to_act = false;
+        let mut rejected_reports = 0;
 
         for turn in 1..=self.cfg.max_turns {
             if stop.is_cancelled() {
@@ -271,8 +552,17 @@ impl Agent {
             }
 
             // Later user instructions may withdraw or change the edit request.
-            if pending_update.is_some() {
+            if let Some(update) = &pending_update {
                 verify_design = false;
+                VideoResearch::revise(&mut research, update);
+            }
+            if let Some(active) = &research {
+                let note = reminder.get_or_insert_with(String::new);
+                note.push(' ');
+                note.push_str(&active.guidance());
+                if turn == self.cfg.max_turns {
+                    note.push_str(" This is the final turn.");
+                }
             }
             let req = TurnRequest {
                 model: self.cfg.model.clone(),
@@ -431,6 +721,19 @@ impl Agent {
 
                     match cmd {
                         Command::Say { text } => {
+                            if let Some(active) = &mut research {
+                                active.observe(&text, turn, &frame);
+                                if !active.feedback.is_empty() || text.to_ascii_lowercase().starts_with("playing:") {
+                                    // A review needs another frame. Don't navigate away in
+                                    // the same batch before the evidence can be checked.
+                                    push_history(&mut history, format!("observation {text:?}"));
+                                    let _ = events.send(AgentEvent::Said(text.clone()));
+                                    turn_interrupt.cancel();
+                                    drop(line_rx);
+                                    refresh_requested = true;
+                                    break 'turn_lines;
+                                }
+                            }
                             recent_said = text.clone();
                             let _ = events.send(AgentEvent::Said(text.clone()));
                             push_history(&mut history, format!("say {:?} -> done", text));
@@ -442,6 +745,25 @@ impl Agent {
                             return Ok(question);
                         }
                         Command::Done { summary } => {
+                            if research.as_ref().is_some_and(|r| !r.accepts(&summary)) {
+                                rejected_reports += 1;
+                                let review = research.as_ref().unwrap();
+                                if rejected_reports >= 3 {
+                                    turn_stop.cancel();
+                                    let _ = turn_handle.await;
+                                    let summary = format!(
+                                        "Partial: could not verify the full comparison. Checked {} of {} videos. {}",
+                                        review.findings.len(), review.target, review.findings.join("\n")
+                                    );
+                                    let _ = events.send(AgentEvent::Finished { summary: summary.clone() });
+                                    return Ok(summary);
+                                }
+                                reminder = Some(format!("Report rejected. Only {} of {} videos recorded. Use the exact say commands for missing observations before done or report a specific blocker.",review.titles.len(),review.target));
+                                turn_interrupt.cancel();
+                                drop(line_rx);
+                                refresh_requested = true;
+                                break 'turn_lines;
+                            }
                             if verify_design && (!attempted_edit || last_action.is_some()) {
                                 if !attempted_edit && reminded_to_act {
                                     turn_stop.cancel();
@@ -569,6 +891,10 @@ impl Agent {
 
                             match exec_res {
                                 Ok(()) => {
+                                    if let Some(active) = &mut research {
+                                        active.action(&action_cmd, turn);
+                                    rejected_reports = 0;
+                                    }
                                     attempted_edit |= matches!(action_cmd, Command::Click { .. }
                                         | Command::Double { .. } | Command::Drag { .. }
                                         | Command::Press { .. } | Command::Type { .. } | Command::Key { .. });
@@ -662,6 +988,14 @@ impl Agent {
                     empty_retries = 1;
                     reminder = Some(EMPTY_TURN_REMINDER.to_string());
                 } else {
+                    if let Some(active) = &research {
+                        let summary = format!(
+                            "Partial: the planner didn't return a readable comparison. Checked {} of {} videos. {}",
+                            active.findings.len(), active.target, active.findings.join("\n")
+                        );
+                        let _ = events.send(AgentEvent::Finished { summary: summary.clone() });
+                        return Ok(summary);
+                    }
                     let msg = "model returned no commands after retry".to_string();
                     let _ = events.send(AgentEvent::Failed { error: msg.clone() });
                     return Err(anyhow!(msg));
@@ -676,6 +1010,14 @@ impl Agent {
             return Ok(String::new());
         }
 
+        if let Some(review) = research {
+            let summary = format!(
+                "Partial: reached the {}-turn limit. Checked {} of {} videos. {}",
+                self.cfg.max_turns, review.findings.len(), review.target, review.findings.join("\n")
+            );
+            let _ = events.send(AgentEvent::Finished { summary: summary.clone() });
+            return Ok(summary);
+        }
         let msg = format!("stopped after {} turns", self.cfg.max_turns);
         let _ = events.send(AgentEvent::Failed { error: msg.clone() });
         Err(anyhow!(msg))

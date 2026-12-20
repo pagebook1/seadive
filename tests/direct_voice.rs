@@ -217,6 +217,8 @@ fn spoken_context_across_sites() {
     let vocabulary = Vocabulary::load(dir.path());
     let now = Instant::now();
     let mut memory = TaskMemory::default();
+    let research = vocabulary.correct("Go to youtube.com and look for trending fishing videos.");
+    assert!(with_memory(&research, &memory, now).unwrap().is_none());
     let scoped = "https://github.com/search?q=Seadive%20user%3Aoceanbook1&type=repositories";
     let mine = "Go to GitHub and search for Sea Dive Under My Name.";
     assert!(with_memory(&vocabulary.correct(mine), &memory, now).is_err());
@@ -229,8 +231,8 @@ fn spoken_context_across_sites() {
             scoped,
         ),
         (
-            "Go to youtube.com and look for trending fishing videos.",
-            "https://www.youtube.com/results?search_query=trending%20fishing%20videos",
+            "Go to youtube.com and look for fishing videos.",
+            "https://www.youtube.com/results?search_query=fishing%20videos",
         ),
         (mine, scoped),
         (

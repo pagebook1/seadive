@@ -22,16 +22,22 @@ For a first test, choose **Finish later**, then **New task** from the menu bar a
 | `Open GitHub rust-lang/rust` | Opens the repository directly |
 | `Open Chrome and go to YouTube and search for ocean waves` | Opens one results URL in Chrome |
 | `Search Google Maps for Central Park` | Opens a map search |
-| `Go to YouTube and look for the trending videos` | Opens the regional [Trending Music Videos chart](https://charts.youtube.com/charts/TrendingVideos). This ranking covers music videos only. A topic such as “trending fishing videos” stays a search. |
+| `Go to YouTube and look for the trending videos` | Opens the regional [Trending Music Videos chart](https://charts.youtube.com/charts/TrendingVideos). This ranking covers music videos only. |
 | `Open Gmail drafts` | Opens the drafts view |
 | `Launch Calculator` | Opens the app through macOS |
 | `Look up tide times in Santa Cruz` | Opens a Google search |
 
 Choose **New task** from the menu bar for typed input. Tap **Option + Space** to toggle live listening or hold it for push-to-talk. You can change the shortcut in Settings. Use **Stop** or press Escape twice to interrupt desktop automation. A link already handed to your browser cannot be recalled.
 
+### Ask for a comparison
+
+“Search YouTube for fishing vlogs” opens search results. “Find trending fishing vlogs on YouTube and give me your picks” starts a review. Ask for a count, or Seadive aims for three. It asks the planner to open each video, sample playback and compare views, upload age or chart position. For current topical trends, Seadive looks for uploads from the past week or a current chart position. Topic searches estimate popularity. They do not establish an official ranking.
+
+Seadive checks for distinct titles, changed screenshots during playback and a comparison with numeric evidence. The planner interprets the screen. Ads and other screen changes can still mislead it. Playback can make sound and affect your YouTube watch history. Say “without playing” for metadata only or “results only” for a plain search. A **Partial** answer means the review stopped short. Choose **Full answer** for longer results in History.
+
 ### Choose a Chrome tab
 
-When you specify Chrome or it’s your default browser, Seadive can reuse the active tab in a normal window for a blank page or the same host. macOS may prompt for Automation access. You can review it under **System Settings → Privacy & Security → Automation**.
+When you specify Chrome or it’s your default browser, Seadive can reuse the active tab in a normal window for a blank page or the same host. When Seadive creates a tab, it remembers that tab for up to 15 minutes so corrections can return to it even after switching apps. It checks the Chrome session, normal window, tab and site before reuse. A closed tab, Chrome restart, unrelated site or missing Automation access can prevent reuse. “Clear task memory” also forgets the tab. macOS may prompt for Automation access. You can review it under **System Settings → Privacy & Security → Automation**.
 
 | Request | Behavior |
 | --- | --- |
@@ -68,7 +74,7 @@ To check the native drag manually, launch a bundled copy, open **Permissions & S
 
 ## Short-term memory
 
-Try “Go to my GitHub profile ocean-user and search for Seadive”, then “Search YouTube for trending fishing videos”, then “Search GitHub for Seadive under my name”. The last command searches repositories owned by ocean-user. “Go back to YouTube” reopens the last eligible YouTube destination. “Do that again” repeats the latest remembered link.
+Try “Go to my GitHub profile ocean-user and search for Seadive”, then “Search YouTube for fishing videos”, then “Search GitHub for Seadive under my name”. The last command searches repositories owned by ocean-user. “Go back to YouTube” reopens the last eligible YouTube destination. “Do that again” repeats the latest remembered link.
 
 Successful direct launches can supply one recent destination per site, up to 12 sites. The GitHub username comes from an explicit profile command. Both expire after 15 minutes and reset on quit. Say or type “clear task memory” to forget them immediately. Deleting a history entry or clearing history also resets this context. Clearing memory leaves saved history and pronunciation files intact. Seadive does not resume arbitrary desktop workflows or inspect which browser account is signed in.
 

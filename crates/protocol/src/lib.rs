@@ -41,6 +41,62 @@ pub const SHELL_DOWNLOADERS: &[&str] = &["curl", "wget"];
 /// Target shells for pipe-to-shell detection.
 pub const SHELL_INTERPRETERS: &[&str] = &["sh", "bash", "zsh"];
 
+/// Distinguish video discovery from opening a chart or running a literal search.
+/// Shared by direct routing and the planner's completion check.
+pub fn youtube_research(task: &str) -> bool {
+    let lower = task.to_ascii_lowercase().replace("you tube", "youtube");
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let has = |word| words.contains(&word);
+    let phrases = |options: &[&str]| options.iter().any(|phrase| lower.contains(phrase));
+    if !has("youtube")
+        || phrases(&[
+            "results only",
+            "just search",
+            "only search",
+            "just open",
+            "how do i",
+            "how to search",
+        ])
+    {
+        return false;
+    }
+    let trend = has("trending") || has("viral");
+    let videos = has("videos") || has("vlogs") || has("clips") || has("shorts");
+    if !videos && (has("summary") || has("summarize") || has("explain")) {
+        return false;
+    }
+    if has("recommend") || has("shortlist")
+        || ((videos || trend) && ["compare", "rank", "pick", "research", "list"]
+            .iter().any(|word| has(word)))
+        || (videos && phrases(&["give me", "which ones", "best ones", "tell me which"]))
+    {
+        return true;
+    }
+    if !trend {
+        return false;
+    }
+    if has("find") || phrases(&["give me", "tell me what's trending", "tell me which videos", "which ones"])
+        || (has("top") && words.iter().any(|w| w.parse::<usize>().is_ok()))
+    {
+        return true;
+    }
+    // Exclude browser preferences before the search and generic chart requests.
+    let Some(start) = words
+        .iter()
+        .position(|word| matches!(*word, "search" | "look"))
+    else {
+        return false;
+    };
+    let generic = "for the youtube com on in trending viral video videos today now right check and chart what s is top";
+    words[start + 1..]
+        .iter()
+        .take_while(|word| !matches!(**word, "tell" | "then" | "play"))
+        .any(|word| !generic.split_whitespace().any(|w| w == *word))
+}
+
 /// System prompt teaching Claude the Seadive command language and safety rules.
 pub const SYSTEM_PROMPT: &str = "\
 You are Seadive, a macOS desktop agent. Each turn you receive a screenshot of the user's screen \

@@ -252,6 +252,24 @@ fn apply_safe_env(cmd: &mut Command) {
     }
 }
 
+// A comparison may span literal lines. Keep the entire final answer inert,
+// including any command-looking text embedded in a video title.
+pub(crate) fn answer_block(block: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = block.trim();
+    if let Some(answer) = trimmed.strip_prefix("done ") {
+        if trimmed.len() > MAX_SPLITTER_BUF_BYTES {
+            return "".into();
+        }
+        if answer.contains('\n') || updraft_protocol::parse_reply(trimmed).0.is_empty() {
+            let body = answer.trim().trim_matches('"');
+            if !body.is_empty() {
+                return format!("done {}", json!(body)).into();
+            }
+        }
+    }
+    block.into()
+}
+
 /// Incrementally splits streamed text chunks into complete lines,
 /// capping the buffered partial line at [`MAX_SPLITTER_BUF_BYTES`].
 #[derive(Debug)]
@@ -958,7 +976,7 @@ impl TurnRunner for ClaudeSession {
                 Ok(Some(BoundedLine::Line(raw_line))) => match parse_stream_json_line(&raw_line) {
                     StreamLine::AssistantText(blocks) => {
                         for block in blocks {
-                            for complete_line in splitter.push(&block) {
+                            for complete_line in splitter.push(&answer_block(&block)) {
                                 if lines.send(complete_line).is_err() {
                                     if !stop.is_cancelled()
                                         && stdin_err.is_none()
