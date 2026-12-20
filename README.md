@@ -6,7 +6,13 @@ Seadive is an independent, open-source alternative to Skydive for macOS. Type a 
 
 ## First launch
 
-Choose **Open task bar** to try a typed command. **Voice** and **Desktop control** are optional. Reopen either from **Settings → Review Setup**. Desktop control uses Sonnet 5.5 by default through Claude Code and needs Screen Recording and Accessibility. Saved model choices are preserved. An explicit request to create another design variation prompts the planner to edit and inspect the result. Ask for ideas only to brainstorm without editing.
+Open **Permissions & Setup** from the menu bar or **Settings → Review Setup**. The checklist opens automatically on first launch. You can finish later and return without resetting permissions.
+
+1. Open **Accessibility** and **Screen Recording**. Turn on Seadive in each list. If it is missing, drag the app icon from the floating panel into the list where supported. You can also click **+** and select the installed Seadive.app. **Show in Finder** locates that exact copy. Restart Seadive if macOS asks.
+2. Choose **Allow** for Microphone and Speech Recognition to enable voice. After a denial, use **Settings** to change access. Input Monitoring is optional for the global double-Escape stop shortcut.
+3. Check **Claude Code CLI**. If missing, use the installation guide. Run `claude auth login` in Terminal to sign in, then choose **Check sign-in**. Desktop control uses Sonnet 5.5 by default and can send screenshots to Claude. Direct shortcuts work without a Claude account.
+
+Drag requires a bundled .app. A development executable can still request permission via macOS.
 
 When Chrome is selected or is the default browser, Seadive can reuse its active normal tab for the same host or a blank page. macOS may ask for Automation permission. Select **System Settings → Privacy & Security → Automation** to manage it. Say “In the current Chrome tab, go to GitHub” to switch sites in place. If no suitable tab is available, this explicit request stops. Use “In a new Chrome tab, go to GitHub” for a separate tab. “In Chrome, search for jackets” uses the visible page through the desktop planner.
 

@@ -42,10 +42,11 @@
       },
       {
         "label": "onboarding",
-        "title": "Welcome to Seadive",
+        "acceptFirstMouse": true,
+        "title": "Seadive Setup",
         "url": "onboarding.html",
-        "width": 620,
-        "height": 560,
+        "width": 660,
+        "height": 646,
         "resizable": false,
         "center": true,
         "visible": false

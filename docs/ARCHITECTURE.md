@@ -122,7 +122,7 @@ Windows (all from `app/ui/*.html`, styles only from the theme):
    - Critical warnings (stop-key watcher failure, blind capture, permission) show on the pill line in the warning colour for a few seconds instead of being hidden.
 3. **Agent cursor overlay**: full-screen, transparent, click-through window. Before each pointer step it glides a soft glowing cursor to the target and plays a ripple on click. Hidden when idle.
 4. **Confirm sheet**: when `Gate::confirm` is asked, the pill expands with the reason and Allow / Stop buttons (Esc = Stop).
-5. **Onboarding** opens on first launch and from Settings. Users can start typing immediately and configure Voice or Desktop control separately.
+5. **Onboarding** opens on first launch and from Settings. Permissions & Setup checks Mac permissions while visible. CLI sign-in is checked separately at entry, on focus and on request. The floating helper offers only the running app bundle as a native file drag. Users authorize access in macOS.
 6. **Settings**: model (Haiku 5.5, Sonnet 5.5 default, Opus 5.5), shortcut, confirm-risky toggle (on), launch at login, appearance (system/dark/light), re-run onboarding. A stored `default_mode` from older versions is ignored and dropped on the next save; an explicit model choice is kept.
 7. **History**: list of past tasks (time, model, task text, result), detail view with model name, each step, status and a small thumbnail of the frame. Stored in SQLite at `~/Library/Application Support/Updraft/history.sqlite`; thumbnails as JPEG files next to it. New rows store mode `act`; old `preview` rows still load.
 

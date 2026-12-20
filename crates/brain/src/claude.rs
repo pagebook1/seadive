@@ -160,11 +160,20 @@ pub async fn sign_in_status() -> SignIn {
         return SignIn::Missing;
     };
 
-    let mut cmd = Command::new(&bin);
-    cmd.args(["auth", "status"])
+    check_sign_in(&bin).await
+}
+
+async fn check_sign_in(bin: &Path) -> SignIn {
+    // Match the planner's settings scope without loading a local project's configuration.
+    let Ok(dir) = tempfile::TempDir::new() else {
+        return SignIn::Unknown;
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args(["--setting-sources", "project", "auth", "status", "--json"])
+        .current_dir(dir.path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .kill_on_drop(true);
     apply_safe_env(&mut cmd);
 
@@ -180,8 +189,17 @@ pub async fn sign_in_status() -> SignIn {
     };
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_auth_status_json(&stdout)
+    match parse_auth_status_json(&stdout) {
+        // Claude exits with code 1 when it reports loggedIn=false.
+        SignIn::SignedOut => SignIn::SignedOut,
+        status if output.status.success() => status,
+        _ => SignIn::Unknown,
+    }
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../../tests/signin.rs"]
+mod signin;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

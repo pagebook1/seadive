@@ -2,7 +2,7 @@ use std::fs;
 
 use base64::Engine;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use updraft_brain::claude::SignIn;
 use updraft_os::permissions::{self, Pane};
@@ -20,7 +20,6 @@ pub struct OnboardingStatus {
     pub input_monitoring: bool,
     pub microphone: Perm,
     pub speech: Perm,
-    pub claude_sign_in: SignIn,
 }
 
 #[tauri::command]
@@ -191,7 +190,7 @@ pub async fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result
 }
 
 #[tauri::command]
-pub async fn get_onboarding_status() -> OnboardingStatus {
+pub async fn get_onboarding_status() -> Result<OnboardingStatus, String> {
     let (screen_recording, accessibility, input_monitoring, microphone, speech) =
         tokio::task::spawn_blocking(|| {
             (
@@ -203,18 +202,68 @@ pub async fn get_onboarding_status() -> OnboardingStatus {
             )
         })
         .await
-        .unwrap_or((false, false, false, Perm::NotDetermined, Perm::NotDetermined));
+        .map_err(|e| e.to_string())?;
+    Ok(OnboardingStatus {
+        screen_recording, accessibility, input_monitoring, microphone, speech,
+    })
+}
 
-    let claude_sign_in = updraft_brain::claude::sign_in_status().await;
+#[tauri::command]
+pub async fn check_claude() -> SignIn {
+    updraft_brain::claude::sign_in_status().await
+}
 
-    OnboardingStatus {
-        screen_recording,
-        accessibility,
-        input_monitoring,
-        microphone,
-        speech,
-        claude_sign_in,
+fn setup_only(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "onboarding" {
+        return Err("Open Permissions & Setup first.".into());
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reveal_seadive(window: tauri::WebviewWindow) -> Result<(), String> {
+    setup_only(&window)?;
+    let path = crate::app_drag::bundle_path()?;
+    let status = tokio::process::Command::new("/usr/bin/open")
+        .arg("-R").arg(path).status().await.map_err(|e| e.to_string())?;
+    status.success().then_some(()).ok_or("Could not show Seadive in Finder.".into())
+}
+
+#[tauri::command]
+pub async fn installation_guide(window: tauri::WebviewWindow) -> Result<(), String> {
+    setup_only(&window)?;
+    updraft_os::launch_link("https://code.claude.com/docs/en/setup")
+        .await.map_err(|e| e.to_string())
+}
+
+/// Keep the source icon available beside System Settings. The window has a
+/// regular title bar so it can be moved away from any control it obscures.
+#[tauri::command]
+pub async fn setup_panel(window: tauri::WebviewWindow, compact: bool) -> Result<(), String> {
+    setup_only(&window)?;
+    let resize = || -> tauri::Result<()> {
+        if compact {
+            let monitor = window.current_monitor()?;
+            window.set_size(tauri::LogicalSize::new(290., 326.))?;
+            if let Some(monitor) = monitor {
+                let work = monitor.work_area();
+                let scale = monitor.scale_factor();
+                window.set_position(tauri::LogicalPosition::new(
+                    work.position.x as f64 / scale + 12.,
+                    work.position.y as f64 / scale + 28.,
+                ))?;
+            }
+            window.set_always_on_top(true)?;
+        } else {
+            window.set_always_on_top(false)?;
+            let config = window.app_handle().config().app.windows.iter()
+                .find(|w| w.label == "onboarding").expect("setup window config");
+            window.set_size(tauri::LogicalSize::new(config.width, config.height))?;
+            window.center()?;
+        }
+        Ok(())
+    };
+    resize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -242,11 +291,9 @@ pub async fn request_permission(kind: String) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn open_system_settings(pane: Pane) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        permissions::open_settings(pane);
-    })
-    .await
-    .map_err(|e| e.to_string())
+    let status = tokio::process::Command::new("/usr/bin/open")
+        .arg(permissions::settings_url(pane)).status().await.map_err(|e| e.to_string())?;
+    status.success().then_some(()).ok_or("Open Privacy & Security in System Settings.".into())
 }
 
 #[tauri::command]
