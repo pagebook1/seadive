@@ -22,7 +22,7 @@
 
   function populate(s) {
     currentSettings = s;
-    modelEl.value = s.model || "claude-haiku-5-5";
+    modelEl.value = s.model || "claude-sonnet-5-5";
     shortcutEl.value = s.shortcut || "Alt+Space";
     confirmEl.checked = Boolean(s.confirm_risky);
     autostartEl.checked = Boolean(s.launch_at_login);

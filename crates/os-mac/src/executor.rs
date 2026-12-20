@@ -534,6 +534,38 @@ pub fn prepare_launches() {
     });
 }
 
+/// Activate an existing Chrome process without asking it to create a window.
+/// Called on a background thread before capturing the first planner frame.
+pub fn focus_existing_chrome() -> bool {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    autoreleasepool(|_| {
+        let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+            &NSString::from_str("com.google.Chrome"),
+        );
+        let Some(app) = running.firstObject() else { return false };
+        if app.isActive() { return true; }
+        if !app.activateWithOptions(NSApplicationActivationOptions::empty()) { return false; }
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(1000) {
+            std::thread::sleep(Duration::from_millis(30));
+            if app.isActive() { return true; }
+        }
+        false
+    })
+}
+
+/// Compare resolved application URLs so renamed apps and other Chrome channels
+/// cannot be mistaken for the stable Chrome bundle.
+pub fn chrome_is_default() -> bool {
+    autoreleasepool(|_| {
+        let ws = NSWorkspace::sharedWorkspace();
+        let default = NSURL::URLWithString(&NSString::from_str("https://example.com"))
+            .and_then(|url| ws.URLForApplicationToOpenURL(&url));
+        let chrome = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str("com.google.Chrome"));
+        default.is_some() && default == chrome
+    })
+}
+
 /// A standalone launch has no subsequent keystrokes that need focus.
 pub fn launch_app(app: &str) -> Result<()> {
     if app.trim().is_empty() {
@@ -588,6 +620,94 @@ pub fn launch_url(url: &str) -> Result<()> {
         }
         Ok(())
     })
+}
+
+// Only the mode goes in argv. The URL travels over stdin and the current tab's
+// address never leaves the script. Chrome returns object references by ID.
+const CHROME_SCRIPT: &str = r#"use framework "Foundation"
+use scripting additions
+
+on webHost(addressText)
+    if addressText does not start with "https://" and addressText does not start with "http://" then return missing value
+    set parts to current application's NSURLComponents's componentsWithString:addressText
+    if parts is missing value then return missing value
+    if (parts's |user|()) is not missing value or (parts's |password|()) is not missing value then return missing value
+    set hostName to parts's |host|()
+    if hostName is missing value or (hostName as text) is "" then return missing value
+    return (hostName's lowercaseString()) as text
+end webHost
+
+on eligible(oldAddress, destination, explicitCurrent)
+    if destination does not start with "https://" then return false
+    set newHost to my webHost(destination)
+    if newHost is missing value then return false
+    if oldAddress is in {"chrome://newtab/", "chrome://new-tab-page/", "about:blank"} then return true
+    set oldHost to my webHost(oldAddress)
+    if oldHost is missing value then return false
+    return explicitCurrent or ((current application's NSString's stringWithString:oldHost)'s isEqualToString:newHost) as boolean
+end eligible
+
+on run argv
+    set payload to current application's NSFileHandle's fileHandleWithStandardInput()'s readDataToEndOfFile()
+    set destination to (current application's NSString's alloc()'s initWithData:payload encoding:4) as text
+    set explicitCurrent to item 1 of argv is "current"
+    if application id "com.google.Chrome" is not running then return "skip"
+    tell application id "com.google.Chrome"
+        try
+            if (count of windows) is 0 then return "skip"
+        on error errText number errNumber
+            if errNumber is -1743 and not explicitCurrent then return "skip"
+            error number errNumber
+        end try
+        set win to front window
+        if mode of win is not "normal" or minimized of win then return "skip"
+        set winID to id of win
+        set chosen to active tab of win
+        set tabID to id of chosen
+        set oldAddress to URL of chosen
+        if not my eligible(oldAddress, destination, explicitCurrent) then return "skip"
+        if id of front window is not winID or id of active tab of front window is not tabID then return "skip"
+        considering case
+            if URL of chosen is not oldAddress then return "skip"
+        end considering
+        set URL of chosen to destination
+        activate
+        return "sent"
+    end tell
+end run
+"#;
+
+/// Reuse Chrome's front normal tab only when appropriate. Only Ok(false)
+/// permits another launch. A timeout can occur after Chrome accepted the URL.
+pub async fn navigate_chrome(url: &str, explicit_current: bool) -> Result<bool> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    if !url.starts_with("https://") || url.contains(['\\', '\0']) || url.contains(char::is_whitespace) {
+        bail!("Expected a valid HTTPS address");
+    }
+    let mode = if explicit_current { "current" } else { "same-host" };
+    let mut child = tokio::process::Command::new("/usr/bin/osascript")
+        .args(["-e", CHROME_SCRIPT, mode])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .context("Could not start Chrome navigation")?;
+    let output = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut input = child.stdin.take().context("Missing Chrome input")?;
+        input.write_all(url.as_bytes()).await?;
+        drop(input);
+        Ok::<_, anyhow::Error>(child.wait_with_output().await?)
+    })
+    .await
+    .context("Chrome did not confirm navigation")??;
+    match (output.status.success(), output.stdout.as_slice()) {
+        (true, b"sent\n") => Ok(true),
+        (true, b"skip\n") => Ok(false),
+        _ => bail!("Could not control Google Chrome. Check Automation in System Settings."),
+    }
 }
 
 /// Submit one link asynchronously. The callback confirms Launch Services accepted it.

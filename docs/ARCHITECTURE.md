@@ -106,7 +106,7 @@ Claude CLI invocation (locked down, plan billing):
 
 ## App (`updraft-app`)
 
-Every task acts (there is no preview mode). Default model Haiku 5.5 for speed.
+Every task acts (there is no preview mode). Sonnet 5.5 is the default for planned tasks. Direct actions do not start a planner.
 
 Before starting the planner, the app uses `app/src/intent.rs` to preserve an explicitly requested browser and `app/src/quick.rs` to parse the entire remaining instruction. A search that needs private context, another action or an unknown destination falls back to the planner. A recognized single app launch, HTTPS destination or search that passes the protocol risk check goes straight to macOS Launch Services. History records one step under Direct. Success means macOS accepted the launch. Seadive does not inspect the resulting page. Other tasks follow the normal agent loop.
 
@@ -122,8 +122,8 @@ Windows (all from `app/ui/*.html`, styles only from the theme):
    - Critical warnings (stop-key watcher failure, blind capture, permission) show on the pill line in the warning colour for a few seconds instead of being hidden.
 3. **Agent cursor overlay**: full-screen, transparent, click-through window. Before each pointer step it glides a soft glowing cursor to the target and plays a ripple on click. Hidden when idle.
 4. **Confirm sheet**: when `Gate::confirm` is asked, the pill expands with the reason and Allow / Stop buttons (Esc = Stop).
-5. **Onboarding** (first launch, also from Settings): Welcome → Screen Recording → Accessibility → Input Monitoring → Microphone + Speech → Claude Code sign-in check → Try a task. Each step shows live status and an "Open System Settings" button.
-6. **Settings**: model (Haiku 5.5 default, Sonnet 5.5, Opus 5.5), shortcut, confirm-risky toggle (on), launch at login, appearance (system/dark/light), re-run onboarding. A stored `default_mode` from older versions is ignored and dropped on the next save; an explicit model choice is kept.
+5. **Onboarding** opens on first launch and from Settings. Users can start typing immediately and configure Voice or Desktop control separately.
+6. **Settings**: model (Haiku 5.5, Sonnet 5.5 default, Opus 5.5), shortcut, confirm-risky toggle (on), launch at login, appearance (system/dark/light), re-run onboarding. A stored `default_mode` from older versions is ignored and dropped on the next save; an explicit model choice is kept.
 7. **History**: list of past tasks (time, model, task text, result), detail view with model name, each step, status and a small thumbnail of the frame. Stored in SQLite at `~/Library/Application Support/Updraft/history.sqlite`; thumbnails as JPEG files next to it. New rows store mode `act`; old `preview` rows still load.
 
 Stop rules: Act rules always (`StopTriggers::act()`): double Esc from any app, or moving the real mouse while the executor is armed. Every stop path (Stop button, island Esc, confirm Stop, double Esc, mouse move) also ends live listening, so later speech does not start another task.

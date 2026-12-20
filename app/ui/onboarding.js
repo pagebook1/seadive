@@ -1,320 +1,156 @@
 (() => {
   const { invoke, listen, initTheme } = window.Seadive;
+  const byId = (id) => document.getElementById(id);
+  const error = byId("error");
+  const finish = byId("finish");
 
-  const stepCounter = document.getElementById("step-counter");
-  const stepDots = document.getElementById("step-dots");
-  const stepContent = document.getElementById("step-content");
-  const prevBtn = document.getElementById("prev-btn");
-  const skipBtn = document.getElementById("skip-btn");
-  const nextBtn = document.getElementById("next-btn");
-
-  const TOTAL_STEPS = 7;
-  let currentStep = 0;
-  let status = {
-    screen_recording: false,
-    accessibility: false,
-    input_monitoring: false,
-    microphone: "not_determined",
-    speech: "not_determined",
-    claude_sign_in: "unknown",
+  const pages = {
+    voice: {
+      title: "Speak a task",
+      description: "Allow both permissions to use voice. Hold Option + Space to talk or tap it to toggle listening. You can change the shortcut in Settings.",
+      rows: [
+        ["microphone", "Microphone", "Hear your voice while listening."],
+        ["speech", "Speech Recognition", "Use Apple Speech to turn your words into text."],
+      ],
+      guide: "Try saying “Launch Calculator”. If macOS asks you to restart Seadive after a change, quit and reopen it.",
+    },
+    desktop: {
+      title: "Let Seadive control your Mac",
+      description: "For multi-step tasks, Claude Code can receive your request and screenshots. Use Stop to interrupt a task.",
+      rows: [
+        ["claude_sign_in", "Claude Code", "Plan actions with your Claude account."],
+        ["screen_recording", "Screen Recording", "Capture your main display for planning."],
+        ["accessibility", "Accessibility", "Move the pointer, click and type."],
+        ["input_monitoring", "Input Monitoring", "Optional. Press Esc twice to stop from any app."],
+      ],
+      guide: "Install Claude Code and run claude auth login in Terminal to sign in with your Claude account. Then check again.",
+    },
   };
-  let pollTimer = null;
-  let isVisible = false;
-  let sawVisibilityEvent = false;
+  const signInLabels = {
+    claude_account: "Signed in",
+    api_key: "API key detected",
+    signed_out: "Signed out",
+    missing: "CLI missing",
+    unknown: "Unknown",
+  };
 
-  function permBadge(val) {
-    if (val === true || val === "granted") {
-      return '<span class="badge badge-positive">Granted</span>';
-    }
-    if (val === "denied") {
-      return '<span class="badge badge-danger">Denied</span>';
-    }
-    return '<span class="badge badge-warning">Required</span>';
-  }
+  let page = null;
+  let revision = 0;
+  const requested = new Set();
 
-  function claudeBadge(signIn) {
-    switch (signIn) {
-      case "claude_account":
-        return '<span class="badge badge-positive">Signed in (Claude account)</span>';
-      case "api_key":
-        return '<span class="badge badge-warning">API key detected (use Claude account)</span>';
-      case "signed_out":
-        return '<span class="badge badge-warning">Signed out</span>';
-      case "missing":
-        return '<span class="badge badge-danger">Claude CLI not found</span>';
-      default:
-        return '<span class="badge">Checking…</span>';
-    }
-  }
-
-  function renderDots() {
-    stepDots.innerHTML = "";
-    for (let i = 0; i < TOTAL_STEPS; i += 1) {
-      const dot = document.createElement("span");
-      dot.className = "step-dot";
-      if (i === currentStep) dot.classList.add("active");
-      else if (i < currentStep) dot.classList.add("done");
-      stepDots.appendChild(dot);
+  function updateRow(kind, value) {
+    const planner = kind === "claude_sign_in";
+    const granted = value === true || value === "granted" || value === "claude_account";
+    const badge = byId(kind + "-status");
+    badge.className = granted ? "badge badge-positive" : "badge";
+    badge.textContent = planner ? signInLabels[value] || "Unknown"
+      : granted ? "Granted" : value === "denied" ? "Denied" : "Off";
+    if (granted || value === "denied") requested.add(kind);
+    const button = byId(kind);
+    button.dataset.action = planner ? "refresh"
+      : kind === "input_monitoring" || requested.has(kind) ? "settings" : "allow";
+    button.textContent = { refresh: "Check again", settings: "Settings", allow: "Allow" }[button.dataset.action];
+    button.disabled = false;
+    if (planner) {
+      byId("guide").textContent = granted
+        ? "Enable Seadive in System Settings when prompted. Restart Seadive if macOS asks."
+        : pages.desktop.guide;
     }
   }
 
-  function renderStep() {
-    stepCounter.textContent = `Step ${currentStep + 1} of ${TOTAL_STEPS}`;
-    renderDots();
-    prevBtn.disabled = currentStep === 0;
-    nextBtn.textContent = currentStep === TOTAL_STEPS - 1 ? "Finish" : "Continue";
-
-    switch (currentStep) {
-      case 0:
-        stepContent.innerHTML = `
-          <h1>Welcome to Seadive</h1>
-          <p class="muted">
-            Type a task in the menu bar or tap <code>⌥Space</code> to speak.
-            Seadive can start while you’re talking. Keep speaking to change your request.
-          </p>
-          <div class="card card-raised stack">
-            <div><strong>Before your first task</strong></div>
-            <div class="muted small-text">
-              We’ll check your Mac’s permissions for screen access, controls, voice input
-              and the double-Esc stop shortcut. Then we’ll check your Claude Code sign-in.
-            </div>
-          </div>
-        `;
-        break;
-
-      case 1:
-        stepContent.innerHTML = `
-          <h2>Screen Recording</h2>
-          <p class="muted">
-            Allows Seadive to capture screenshots of your main display so Claude can see what is on screen.
-          </p>
-          <div class="perm-status-box">
-            <strong>Screen Recording</strong>
-            ${permBadge(status.screen_recording)}
-          </div>
-          <div class="onboarding-actions">
-            <button id="act-req-screen" class="primary" type="button">Request Permission</button>
-            <button id="act-open-screen" class="secondary" type="button">Open System Settings</button>
-          </div>
-        `;
-        document.getElementById("act-req-screen").onclick = () =>
-          invoke("request_permission", { kind: "screen_recording" }).catch(() => {});
-        document.getElementById("act-open-screen").onclick = () =>
-          invoke("open_system_settings", { pane: "screen_recording" }).catch(() => {});
-        break;
-
-      case 2:
-        stepContent.innerHTML = `
-          <h2>Accessibility</h2>
-          <p class="muted">
-            Allows Seadive to move the pointer, click, and type when you run tasks.
-          </p>
-          <div class="perm-status-box">
-            <strong>Accessibility</strong>
-            ${permBadge(status.accessibility)}
-          </div>
-          <div class="onboarding-actions">
-            <button id="act-req-acc" class="primary" type="button">Request Permission</button>
-            <button id="act-open-acc" class="secondary" type="button">Open System Settings</button>
-          </div>
-        `;
-        document.getElementById("act-req-acc").onclick = () =>
-          invoke("request_permission", { kind: "accessibility" }).catch(() => {});
-        document.getElementById("act-open-acc").onclick = () =>
-          invoke("open_system_settings", { pane: "accessibility" }).catch(() => {});
-        break;
-
-      case 3:
-        stepContent.innerHTML = `
-          <h2>Input Monitoring</h2>
-          <p class="muted">
-            Enables the global double-Esc emergency stop from any application so you always stay in control.
-          </p>
-          <div class="perm-status-box">
-            <strong>Input Monitoring</strong>
-            ${permBadge(status.input_monitoring)}
-          </div>
-          <div class="onboarding-actions">
-            <button id="act-open-input" class="primary" type="button">Open System Settings</button>
-          </div>
-        `;
-        document.getElementById("act-open-input").onclick = () =>
-          invoke("open_system_settings", { pane: "input_monitoring" }).catch(() => {});
-        break;
-
-      case 4:
-        stepContent.innerHTML = `
-          <h2>Microphone &amp; Speech Recognition</h2>
-          <p class="muted">
-            Powers push-to-talk voice tasks (hold <code>⌥Space</code>). Transcription runs 100% on-device using macOS Speech.
-          </p>
-          <div class="perm-status-box">
-            <strong>Microphone</strong>
-            ${permBadge(status.microphone)}
-          </div>
-          <div class="perm-status-box">
-            <strong>Speech Recognition</strong>
-            ${permBadge(status.speech)}
-          </div>
-          <div class="onboarding-actions">
-            <button id="act-req-mic" class="primary small" type="button">Request Microphone</button>
-            <button id="act-req-speech" class="primary small" type="button">Request Speech</button>
-            <button id="act-open-mic" class="secondary small" type="button">Microphone Settings</button>
-            <button id="act-open-speech" class="secondary small" type="button">Speech Settings</button>
-          </div>
-        `;
-        document.getElementById("act-req-mic").onclick = () =>
-          invoke("request_permission", { kind: "microphone" }).catch(() => {});
-        document.getElementById("act-req-speech").onclick = () =>
-          invoke("request_permission", { kind: "speech" }).catch(() => {});
-        document.getElementById("act-open-mic").onclick = () =>
-          invoke("open_system_settings", { pane: "microphone" }).catch(() => {});
-        document.getElementById("act-open-speech").onclick = () =>
-          invoke("open_system_settings", { pane: "speech_recognition" }).catch(() => {});
-        break;
-
-      case 5:
-        stepContent.innerHTML = `
-          <h2>Claude Code Sign-In</h2>
-          <p class="muted">
-            Seadive plans using your local <code>claude</code> CLI subscription—no API key required.
-            If you are not signed in yet, run <code>claude login</code> in Terminal.
-          </p>
-          <div class="perm-status-box">
-            <strong>Claude Code CLI</strong>
-            ${claudeBadge(status.claude_sign_in)}
-          </div>
-          <div class="onboarding-actions">
-            <button id="act-refresh-claude" class="secondary" type="button">Check Again</button>
-          </div>
-        `;
-        document.getElementById("act-refresh-claude").onclick = () => refreshStatus();
-        break;
-
-      case 6:
-        stepContent.innerHTML = `
-          <h2>Try a Task</h2>
-          <p class="muted">
-            Try typing “Open Safari” in the task bar. To stop a task, click Stop or press
-            <code>Esc</code> twice.
-          </p>
-          <div class="onboarding-actions">
-            <button id="act-try-task" class="primary" type="button">Open Task Bar</button>
-          </div>
-        `;
-        document.getElementById("act-try-task").onclick = async () => {
-          await invoke("complete_onboarding").catch(() => {});
-          await invoke("open_window", { label: "taskbar" }).catch(() => {});
-        };
-        break;
-
-      default:
-        break;
-    }
-  }
-
-  function statusChanged(prev, next) {
-    return (
-      prev.screen_recording !== next.screen_recording ||
-      prev.accessibility !== next.accessibility ||
-      prev.input_monitoring !== next.input_monitoring ||
-      prev.microphone !== next.microphone ||
-      prev.speech !== next.speech ||
-      prev.claude_sign_in !== next.claude_sign_in
-    );
-  }
-
-  async function refreshStatus() {
+  async function refresh() {
+    if (!page) return;
+    const id = ++revision;
     try {
-      const next = await invoke("get_onboarding_status");
-      if (next && statusChanged(status, next)) {
-        status = next;
-        renderStep();
+      const status = await invoke("get_onboarding_status");
+      if (id !== revision) return;
+      for (const [kind] of page.rows) updateRow(kind, status[kind]);
+      error.textContent = "";
+    } catch {
+      if (id !== revision) return;
+      error.textContent = "Couldn’t check setup. Choose Check again to retry.";
+      for (const [kind] of page.rows) {
+        byId(kind + "-status").textContent = "Unknown";
+        byId(kind).dataset.action = "refresh";
+        byId(kind).textContent = "Check again";
+        byId(kind).disabled = false;
       }
-    } catch (_) {
-      // Keep previous status if backend call fails transiently.
     }
   }
 
-  prevBtn.addEventListener("click", () => {
-    if (currentStep > 0) {
-      currentStep -= 1;
-      renderStep();
-    }
-  });
-
-  nextBtn.addEventListener("click", async () => {
-    if (currentStep < TOTAL_STEPS - 1) {
-      currentStep += 1;
-      renderStep();
-    } else {
-      await invoke("complete_onboarding").catch(() => {});
-    }
-  });
-
-  skipBtn.addEventListener("click", async () => {
-    await invoke("complete_onboarding").catch(() => {});
-  });
-
-  function stopPolling() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
-  function startPolling() {
-    stopPolling();
-    pollTimer = setInterval(() => {
-      if (isVisible) {
-        refreshStatus();
-      }
-    }, 2000);
-  }
-
-  function handleVisibility(visible) {
-    const nextVisible = Boolean(visible);
-    if (nextVisible === isVisible) return;
-    isVisible = nextVisible;
-    if (isVisible) {
-      currentStep = 0;
-      renderStep();
-      refreshStatus();
-      startPolling();
-    } else {
-      stopPolling();
-    }
-  }
-
-  async function checkInitialVisibility() {
+  async function act(kind, button) {
+    const active = page;
+    error.textContent = "";
+    button.disabled = true;
     try {
-      const winApi = window.__TAURI__ && window.__TAURI__.window;
-      if (winApi && typeof winApi.getCurrentWindow === "function") {
-        const current = winApi.getCurrentWindow();
-        if (current && typeof current.isVisible === "function") {
-          return Boolean(await current.isVisible());
-        }
+      if (button.dataset.action === "allow") {
+        await invoke("request_permission", { kind });
+        requested.add(kind);
+      } else if (button.dataset.action === "settings") {
+        await invoke("open_system_settings", { pane: kind === "speech" ? "speech_recognition" : kind });
       }
-    } catch (_) {
-      // Window API unavailable; wait for visibility event.
-    }
-    return false;
-  }
-
-  async function init() {
-    await listen("visibility", (ev) => {
-      sawVisibilityEvent = true;
-      handleVisibility(ev.payload && ev.payload.visible);
-    });
-
-    await initTheme();
-    renderStep();
-
-    const initialVisible = await checkInitialVisibility();
-    if (!sawVisibilityEvent && initialVisible) {
-      handleVisibility(true);
+      if (active === page) await refresh();
+    } catch {
+      if (active === page) {
+        requested.add(kind);
+        button.dataset.action = "settings";
+        button.textContent = "Settings";
+        error.textContent = "Check Seadive’s access under System Settings → Privacy & Security.";
+      }
+    } finally {
+      button.disabled = false;
     }
   }
 
-  init();
+  function show(next) {
+    revision += 1;
+    page = next;
+    error.textContent = "";
+    byId("welcome").classList.toggle("hidden", !!page);
+    byId("options").classList.toggle("hidden", !page);
+    byId("back").classList.toggle("hidden", !page);
+    if (!page) {
+      byId("welcome").querySelector("h1").focus();
+      return;
+    }
+    byId("title").textContent = page.title;
+    byId("description").textContent = page.description;
+    byId("guide").textContent = page.guide;
+    byId("permissions").innerHTML = page.rows.map(([kind, label, hint]) => `
+      <div class="setting-row">
+        <div class="setting-label">
+          <strong>${label}</strong>
+          <span class="muted small-text">${hint}</span>
+        </div>
+        <div class="row">
+          <span id="${kind}-status" class="badge" aria-live="polite">Checking…</span>
+          <button type="button" id="${kind}" class="secondary small" aria-description="${label}" disabled>Check again</button>
+        </div>
+      </div>`).join("");
+    for (const [kind] of page.rows) {
+      const button = byId(kind);
+      button.onclick = () => act(kind, button);
+    }
+    byId("title").focus();
+    refresh();
+  }
+
+  byId("voice").onclick = () => show(pages.voice);
+  byId("desktop").onclick = () => show(pages.desktop);
+  byId("back").onclick = () => show(null);
+  finish.onclick = async () => {
+    finish.disabled = true;
+    try {
+      await invoke("complete_onboarding");
+      await invoke("open_window", { label: "taskbar" });
+    } catch {
+      error.textContent = "Couldn’t finish setup. Try again or choose New task from the menu bar.";
+    } finally {
+      finish.disabled = false;
+    }
+  };
+
+  window.addEventListener("focus", refresh);
+  listen("visibility", () => show(null));
+  initTheme();
 })();

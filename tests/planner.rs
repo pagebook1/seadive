@@ -96,3 +96,81 @@ async fn batch_limit_stops_old_commands_and_preserves_confirmation() {
     assert_eq!(exec.commands().last(), Some(&Command::Press { id: 2 }));
     assert_eq!(gate.call_count(), 1);
 }
+
+// Offline contract for the instructions sent to Claude. Live model choices vary.
+#[test]
+fn planner_prompt_distinguishes_execution_from_advice_and_requires_evidence() {
+    for rule in [
+        "take the next safe step",
+        "brainstorming or advice only",
+        "distinct fourth design",
+        "preserve the originals",
+        "controls in the same tab",
+        "Verify search results match the query",
+        "trend list or ranking",
+        "Report only observed progress",
+        "Use `ask` only for a real blocker",
+        "Never ask again",
+        "Always emit a `say` line immediately before",
+    ] {
+        assert!(
+            updraft_protocol::SYSTEM_PROMPT.contains(rule),
+            "missing planner guidance: {rule}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn creative_execution_needs_an_action_and_a_fresh_view() {
+    let runner = Arc::new(FakeTurnRunner::new(vec![
+        FakeTurn::Lines(vec![r#"done "You can duplicate the third card.""#.into()]),
+        FakeTurn::Lines(vec!["press 4".into(), r#"done "Duplicated""#.into()]),
+        FakeTurn::Lines(vec![r#"done "Four cards visible""#.into()]),
+    ]));
+    let exec = Arc::new(FakeExecutor::new());
+    let mut agent = Agent::with_runner(
+        AgentConfig::default(),
+        Arc::new(FakeScreen),
+        exec.clone(),
+        Arc::new(FakeGate::new(true)),
+        runner.clone(),
+    );
+    agent.pre_step_delay = Duration::ZERO;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let result = agent
+        .run(
+            "I have three designs. Create another variation",
+            tx,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result, "Four cards visible");
+    assert_eq!(exec.commands(), vec![Command::Press { id: 4 }]);
+    assert_eq!(runner.seen().len(), 3);
+    assert!(design_edit("Could you create another design variation?"));
+    assert!(!design_edit("How do I create a fourth design?"));
+    assert!(!design_edit("Brainstorm a variation I can make"));
+}
+
+#[tokio::test]
+async fn advice_cannot_finish_an_edit_after_retry() {
+    let runner = Arc::new(FakeTurnRunner::new(
+        (0..2)
+            .map(|_| FakeTurn::Lines(vec![r#"done "Use duplicate""#.into()]))
+            .collect(),
+    ));
+    let agent = Agent::with_runner(
+        AgentConfig::default(),
+        Arc::new(FakeScreen),
+        Arc::new(FakeExecutor::new()),
+        Arc::new(FakeGate::new(true)),
+        runner.clone(),
+    );
+    let (tx, _rx) = mpsc::unbounded_channel();
+    assert!(agent
+        .run("Create a design variation", tx, CancellationToken::new())
+        .await
+        .is_err());
+    assert_eq!(runner.seen().len(), 2);
+}

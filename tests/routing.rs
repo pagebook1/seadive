@@ -46,3 +46,77 @@ fn instructions_that_need_context_keep_the_planner() {
         assert_eq!(plan(task), None, "{task}");
     }
 }
+
+#[test]
+fn chrome_tab_intent_and_page_local_work() {
+    use updraft_app::intent::{page_interaction, tab_mode, TabMode};
+    for (task, mode) in [
+        (
+            "In the current Chrome tab, search YouTube for dolphins",
+            TabMode::Current,
+        ),
+        (
+            "Search YouTube for dolphins in my current Chrome tab",
+            TabMode::Current,
+        ),
+        (
+            "Use a new Chrome tab to search YouTube for dolphins",
+            TabMode::New,
+        ),
+        (
+            "In Google Chrome, search YouTube for dolphins",
+            TabMode::Auto,
+        ),
+    ] {
+        let action = plan(task).unwrap_or_else(|| panic!("{task}"));
+        assert_eq!(action.browser, Some("Google Chrome"));
+        assert_eq!(tab_mode(task), mode);
+        assert_eq!(
+            action.command,
+            Command::Url {
+                url: "https://www.youtube.com/results?search_query=dolphins".into()
+            }
+        );
+    }
+    for task in [
+        "In Chrome, search for the logo",
+        "In the current Chrome tab, search for dolphins",
+        "In Chrome, edit the heading on this page",
+        "In Google Chrome, create another design variation",
+    ] {
+        assert!(page_interaction(task));
+        assert!(plan(task).is_none());
+    }
+    assert!(plan("search for dolphins").is_some());
+    assert_eq!(
+        tab_mode("Search Google for a new chrome tab"),
+        TabMode::Auto
+    );
+}
+
+#[test]
+fn trending_is_a_destination_while_topic_searches_keep_the_query() {
+    for task in [
+        "Go to youtube.com and look for the trending videos.",
+        "In Chrome, search YouTube for trending videos",
+        "open YouTube trending",
+        "look for trending videos on YouTube",
+        "Go to YouTube and show me what's trending",
+    ] {
+        assert_eq!(
+            plan(task).unwrap_or_else(|| panic!("{task}")).command,
+            Command::Url {
+                url: "https://charts.youtube.com".into()
+            }
+        );
+    }
+    assert_eq!(
+        plan("search YouTube for trending fishing videos")
+            .unwrap()
+            .command,
+        Command::Url {
+            url: "https://www.youtube.com/results?search_query=trending%20fishing%20videos".into()
+        }
+    );
+    assert!(plan("open YouTube and look for trending videos and play the first one").is_none());
+}

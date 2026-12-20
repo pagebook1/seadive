@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="app.css" />
 </head>
 <body>
-  <main class="page-container">
+  <main class="page-container setup-page">
     <header class="page-header">
       <div class="page-title-group">
         <span class="brand-mark" aria-hidden="true">
@@ -16,27 +16,45 @@
             <circle cx="54" cy="22" r="4"/>
           </svg>
         </span>
-        <div>
-          <h2>Seadive Setup</h2>
-          <div id="step-counter" class="muted small-text">Step 1 of 7</div>
-        </div>
+        <h2>Seadive</h2>
       </div>
-      <div id="step-dots" class="step-dots" aria-label="Setup progress"></div>
+      <button id="back" type="button" class="secondary small hidden">Back to setup</button>
     </header>
 
     <section class="card onboarding-card">
-      <div id="step-content" class="onboarding-body"></div>
-
-      <footer class="onboarding-footer">
-        <button id="prev-btn" class="secondary" type="button">Back</button>
-        <div class="onboarding-actions">
-          <button id="skip-btn" class="secondary small" type="button">Skip setup</button>
-          <button id="next-btn" class="primary" type="button">Continue</button>
+      <div id="welcome" class="stack">
+        <h1 tabindex="-1">Start with a typed task</h1>
+        <div class="muted">Open apps, visit websites and search directly. Start without a Claude account. macOS may ask for Automation access to reuse a Chrome tab.</div>
+        <div class="card card-raised stack">
+          <strong>Type one of these and press Return</strong>
+          <div class="mono">Launch Calculator</div>
+          <div class="mono">Search Google Maps for Central Park</div>
+          <div class="mono">Open GitHub rust-lang/rust</div>
         </div>
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>Optional features</strong>
+            <span class="muted small-text">You can also set these up later in Settings.</span>
+          </div>
+          <div class="onboarding-actions">
+            <button id="voice" type="button" class="secondary small">Voice</button>
+            <button id="desktop" type="button" class="secondary small">Desktop control</button>
+          </div>
+        </div>
+      </div>
+      <div id="options" class="stack hidden">
+        <h1 id="title" tabindex="-1"></h1>
+        <div id="description" class="muted"></div>
+        <div id="permissions"></div>
+        <div id="guide" class="muted small-text"></div>
+      </div>
+      <div id="error" role="alert" class="small-text"></div>
+      <footer class="onboarding-footer">
+        <span class="muted small-text">Next time, choose <strong>New task</strong> in the menu bar.</span>
+        <button id="finish" class="primary" type="button">Open task bar</button>
       </footer>
     </section>
   </main>
-
   <script src="common.js"></script>
   <script src="onboarding.js"></script>
 </body>

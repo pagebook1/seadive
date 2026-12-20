@@ -19,10 +19,71 @@ const BROWSERS: &[(&str, &str)] = &[
     ("arc", "Arc"),
 ];
 
+const CHROME_TABS: &[&str] = &[
+    "the current chrome tab",
+    "my current chrome tab",
+    "this chrome tab",
+    "the active chrome tab",
+    "the existing chrome tab",
+    "the same chrome tab",
+    "the current google chrome tab",
+    "the current tab in chrome",
+    "a new chrome tab",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabMode {
+    Auto,
+    Current,
+    New,
+}
+
+pub fn tab_mode(task: &str) -> TabMode {
+    let lower = task.to_ascii_lowercase();
+    let Some((_, body)) = browser_request(task) else {
+        return TabMode::Auto;
+    };
+    let wrapper = if task.starts_with(body) {
+        &lower[body.len()..]
+    } else {
+        &lower[..task.trim_end_matches(['.', '!', '?']).len() - body.len()]
+    };
+    if wrapper.contains("a new chrome tab") {
+        TabMode::New
+    } else if CHROME_TABS.iter().any(|s| wrapper.contains(s)) {
+        TabMode::Current
+    } else {
+        TabMode::Auto
+    }
+}
+
 pub(crate) fn browser_request(task: &str) -> Option<(&'static str, &str)> {
     let lower = task.to_ascii_lowercase();
     let lower = lower.trim_end_matches(['.', '!', '?']);
     let start = crate::quick::request(lower);
+    for marker in CHROME_TABS {
+        for prep in ["in ", "on ", "use ", "using "] {
+            let Some(rest) = start
+                .strip_prefix(prep)
+                .and_then(|s| s.strip_prefix(marker))
+            else {
+                continue;
+            };
+            for connector in [", ", " to ", " and ", " "] {
+                if let Some(body) = rest.strip_prefix(connector) {
+                    return Some(("Google Chrome", &task[lower.len() - body.len()..]));
+                }
+            }
+        }
+        for prep in [" in ", " on "] {
+            if let Some(body) = lower
+                .strip_suffix(marker)
+                .and_then(|s| s.strip_suffix(prep))
+            {
+                return Some(("Google Chrome", &task[..body.len()]));
+            }
+        }
+    }
     for &(name, app) in BROWSERS {
         for prefix in ["open ", "launch ", "start ", "use ", "using ", "in "] {
             let Some(rest) = start
@@ -59,6 +120,13 @@ pub fn plan(text: &str) -> Option<DirectPlan> {
     let requested = browser_request(&task);
     let body = requested.map_or(task.as_str(), |(_, body)| body);
     if requested.is_some() && browser_request(body).is_some() {
+        return None;
+    }
+    if page_interaction(&task)
+        && (body.to_ascii_lowercase().starts_with("search for ")
+            || body.to_ascii_lowercase().starts_with("look up "))
+        && !body.to_ascii_lowercase().contains(" on ")
+    {
         return None;
     }
     let command = match resolve(body)? {
@@ -109,4 +177,53 @@ pub fn with_memory(
         return Err("Please name the destination or say “Go to my GitHub profile” followed by your username.".into());
     }
     Ok(plan(task))
+}
+
+/// A page-local search has no known search endpoint. Keep it on screen
+/// instead of converting it into an unrelated Google search.
+pub fn page_interaction(task: &str) -> bool {
+    let lower = task.to_ascii_lowercase();
+    let body = browser_request(&lower).map_or(lower.as_str(), |(_, body)| body);
+    let local = [
+        "this page",
+        "this tab",
+        "current page",
+        "current tab",
+        "existing page",
+        "existing tab",
+        "same tab",
+        "active tab",
+        "already open",
+    ]
+    .iter()
+    .any(|s| lower.contains(s));
+    let implicit_search = browser_request(&lower)
+        .is_some_and(|(browser, _)| browser == "Google Chrome")
+        && (body.starts_with("search for ") || body.starts_with("look up "))
+        && !body.contains(" on ")
+        && !body.contains(" in ");
+    let chrome_edit = browser_request(&lower)
+        .is_some_and(|(browser, _)| browser == "Google Chrome")
+        && [
+            "edit ",
+            "change ",
+            "duplicate ",
+            "fill ",
+            "click ",
+            "select ",
+            "replace ",
+            "create another ",
+            "make another ",
+            "add another ",
+            "scroll ",
+            "type ",
+        ]
+        .iter()
+        .any(|verb| crate::quick::request(body).starts_with(verb));
+    implicit_search
+        || local
+        || chrome_edit
+        || tab_mode(task) == TabMode::Current
+            && !body.starts_with("go to ")
+            && !body.starts_with("open ")
 }

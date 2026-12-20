@@ -25,6 +25,20 @@ const EMPTY_TURN_REMINDER: &str = "Reminder: reply ONLY with valid Seadive comma
 const STEP_FAILED_REMINDER: &str =
     "A step was skipped or failed. Do not report it as done; fix it another way or ask the user.";
 
+// An explicit request to change a design cannot be fulfilled by advice alone.
+// Avoid inferring permission to edit from a request for ideas or instructions.
+fn design_edit(task: &str) -> bool {
+    let lower = task.to_ascii_lowercase();
+    let lower = lower.replace(['.', ',', '!', '?'], " ");
+    let words: Vec<_> = lower.split_whitespace().collect();
+    let has = |options: &[&str]| words.iter().any(|word| options.contains(word));
+    !lower.contains("could i ") && !lower.contains("can i ")
+        && has(&["design", "designs", "variation", "variations", "variant", "variants", "mockup", "layout"])
+        && has(&["create", "add", "make", "duplicate", "build", "draw", "generate"])
+        && !has(&["how", "explain", "suggest", "ideas", "instructions", "advice", "should", "recommend", "tips", "teach", "describe", "tell", "don't", "not", "never", "without"])
+        && (!has(&["brainstorm"]) || lower.contains("and create") || lower.contains("and make"))
+}
+
 pub(crate) struct TurnRequest {
     pub model: String,
     pub task: String,
@@ -169,6 +183,9 @@ impl Agent {
         let mut empty_retries: u8 = 0;
         let mut reminder: Option<String> = None;
         let mut needs_settle = false;
+        let mut verify_design = design_edit(task);
+        let mut attempted_edit = false;
+        let mut reminded_to_act = false;
 
         for turn in 1..=self.cfg.max_turns {
             if stop.is_cancelled() {
@@ -235,6 +252,10 @@ impl Agent {
                 };
             }
 
+            // Later user instructions may withdraw or change the edit request.
+            if pending_update.is_some() {
+                verify_design = false;
+            }
             let req = TurnRequest {
                 model: self.cfg.model.clone(),
                 task: task.to_string(),
@@ -392,6 +413,25 @@ impl Agent {
                             return Ok(question);
                         }
                         Command::Done { summary } => {
+                            if verify_design && (!attempted_edit || last_action.is_some()) {
+                                if !attempted_edit && reminded_to_act {
+                                    turn_stop.cancel();
+                                    let _ = turn_handle.await;
+                                    let error = "No design edit was performed. Open the intended canvas and try again.";
+                                    let _ = events.send(AgentEvent::Failed { error: error.into() });
+                                    return Err(anyhow!(error));
+                                }
+                                reminder = Some(if attempted_edit {
+                                    "Check the updated canvas now. If the new variant exists, finish without repeating the edit. Preserve all originals."
+                                } else {
+                                    reminded_to_act = true;
+                                    "No editing action ran. Use the visible editor to perform the requested change safely. If blocked, ask one specific question. Do not give instructions or claim completion."
+                                }.into());
+                                turn_interrupt.cancel();
+                                drop(line_rx);
+                                refresh_requested = true;
+                                break 'turn_lines;
+                            }
                             turn_stop.cancel();
                             let _ = turn_handle.await;
                             let _ = events.send(AgentEvent::Finished {
@@ -500,6 +540,9 @@ impl Agent {
 
                             match exec_res {
                                 Ok(()) => {
+                                    attempted_edit |= matches!(action_cmd, Command::Click { .. }
+                                        | Command::Double { .. } | Command::Drag { .. }
+                                        | Command::Press { .. } | Command::Type { .. } | Command::Key { .. });
                                     last_action = Some(Instant::now());
                                     launched |= matches!(
                                         action_cmd,

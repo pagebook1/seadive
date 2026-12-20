@@ -135,6 +135,49 @@ impl MouseArmController {
     }
 }
 
+use crate::intent::TabMode;
+
+async fn open_browser_link(url: &str, browser: Option<&str>, mode: TabMode) -> anyhow::Result<()> {
+    let chrome = browser.map_or_else(updraft_os::chrome_is_default, |b| b == "Google Chrome");
+    if chrome && mode != TabMode::New && url.starts_with("https://") {
+        if updraft_os::navigate_chrome(url, mode == TabMode::Current).await? {
+            return Ok(());
+        }
+        if mode == TabMode::Current {
+            anyhow::bail!("Select a regular Chrome tab first. No new tab was opened.");
+        }
+    }
+    updraft_os::launch_link_in(url, browser).await
+}
+
+struct BrowserExecutor {
+    inner: MacExecutor,
+    browser: Option<&'static str>,
+    mode: TabMode,
+    in_page: bool,
+}
+
+#[async_trait]
+impl Executor for BrowserExecutor {
+    async fn run(&self, cmd: &Command, frame: &Frame) -> anyhow::Result<()> {
+        if self.in_page {
+            match cmd {
+                Command::Url { .. } => anyhow::bail!("Use the controls on the existing page. Do not navigate away."),
+                Command::Key { combo } if matches!(combo.to_ascii_lowercase().as_str(),
+                    "cmd+t" | "cmd+n" | "cmd+l" | "cmd+w" | "cmd+shift+n") =>
+                    anyhow::bail!("Stay on the current page and use its controls."),
+                _ => {}
+            }
+        }
+        if let Command::Url { url } = cmd {
+            if self.browser == Some("Google Chrome") && url.starts_with("https://") {
+                return open_browser_link(url, self.browser, self.mode).await;
+            }
+        }
+        self.inner.run(cmd, frame).await
+    }
+}
+
 struct ArmedExecutor<E> {
     inner: E,
     arm: Option<MouseArmController>,
@@ -436,7 +479,7 @@ async fn run_quick(
     step(StepStatus::About);
     let result = match &cmd {
         _ if stop.is_cancelled() => None,
-        Command::Url { url } => Some(updraft_os::launch_link_in(url, browser).await),
+        Command::Url { url } => Some(open_browser_link(url, browser, crate::intent::tab_mode(&task)).await),
         Command::Open { app } => {
             let name = app.clone();
             tokio::task::spawn_blocking(move || {
@@ -459,6 +502,8 @@ async fn run_quick(
             step(StepStatus::Done);
             let summary = match &cmd {
                 Command::Open { app } => format!("Opened {app}"),
+                Command::Url { url } if url == "https://charts.youtube.com" =>
+                    "Sent YouTube Charts to your browser. Trends are listed by category.".into(),
                 _ => format!("Sent the link to {}", browser.unwrap_or("your browser")),
             };
             (
@@ -771,9 +816,21 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
             None
         };
 
+        let browser = crate::intent::browser_request(&trimmed).map(|(browser, _)| browser);
+        let mode = crate::intent::tab_mode(&trimmed);
+        let in_page = crate::intent::page_interaction(&trimmed) && mode != TabMode::New;
+        let needs_chrome = browser == Some("Google Chrome") && mode != TabMode::New;
+        let focused = needs_chrome && !stop_token.is_cancelled()
+            && tokio::task::spawn_blocking(updraft_os::focus_existing_chrome)
+                .await.unwrap_or(false);
         let mac_screen = MacScreen::new();
         let exec = Arc::new(ArmedExecutor {
-            inner: MacExecutor::with_screen(&mac_screen),
+            inner: BrowserExecutor {
+                inner: MacExecutor::with_screen(&mac_screen),
+                browser,
+                mode,
+                in_page,
+            },
             arm: mouse_arm.clone(),
         });
         let screen = Arc::new(CapturingScreen {
@@ -794,9 +851,15 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
         });
 
         let agent = Agent::new(cfg, screen, exec, gate);
-        let run_result = agent
-            .run_with_updates(&trimmed, ev_tx, stop_token.clone(), updates_rx)
-            .await;
+        let run_result = if needs_chrome && (in_page || mode == TabMode::Current)
+            && !focused && !stop_token.is_cancelled() {
+            let error = "Bring the Chrome page you want to use to the front and try again.";
+            let _ = ev_tx.send(AgentEvent::Failed { error: error.into() });
+            drop(ev_tx);
+            Err(anyhow::anyhow!(error))
+        } else {
+            agent.run_with_updates(&trimmed, ev_tx, stop_token.clone(), updates_rx).await
+        };
 
         // ev_tx was moved into agent.run and dropped on return; drain all emitted events first.
         let saw_terminal = forward_handle.await.unwrap_or(false);

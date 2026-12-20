@@ -4,6 +4,8 @@
 <dict>
   <key>LSUIElement</key>
   <true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Seadive checks the active Chrome tab to reuse the site you are working on when you navigate or search.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Seadive listens while you hold the shortcut so you can give it tasks by voice.</string>
   <key>NSSpeechRecognitionUsageDescription</key>

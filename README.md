@@ -4,6 +4,12 @@
 
 Seadive is an independent, open-source alternative to Skydive for macOS. Type a request in the floating command bar or speak it. Seadive opens known apps, links and searches directly. For more involved tasks it can use your signed-in Claude Code CLI to plan desktop actions.
 
+## First launch
+
+Choose **Open task bar** to try a typed command. **Voice** and **Desktop control** are optional. Reopen either from **Settings → Review Setup**. Desktop control uses Sonnet 5.5 by default through Claude Code and needs Screen Recording and Accessibility. Saved model choices are preserved. An explicit request to create another design variation prompts the planner to edit and inspect the result. Ask for ideas only to brainstorm without editing.
+
+When Chrome is selected or is the default browser, Seadive can reuse its active normal tab for the same host or a blank page. macOS may ask for Automation permission. Select **System Settings → Privacy & Security → Automation** to manage it. Say “In the current Chrome tab, go to GitHub” to switch sites in place. If no suitable tab is available, this explicit request stops. Use “In a new Chrome tab, go to GitHub” for a separate tab. “In Chrome, search for jackets” uses the visible page through the desktop planner.
+
 ## Try it
 
 | Request | What happens |
@@ -12,6 +18,7 @@ Seadive is an independent, open-source alternative to Skydive for macOS. Type a 
 | `Open GitHub rust-lang/rust` | Opens the repository directly |
 | `Open Chrome and go to YouTube and search for ocean waves` | Opens one results URL in Chrome |
 | `Search Google Maps for Central Park` | Opens a map search |
+| `Go to YouTube and look for the trending videos` | Opens [YouTube Charts](https://charts.youtube.com/) for category rankings. A topic such as “trending fishing videos” stays a search. |
 | `Open Gmail drafts` | Opens the drafts view |
 | `Launch Calculator` | Opens the app through macOS |
 | `Look up tide times in Santa Cruz` | Opens a Google search |
