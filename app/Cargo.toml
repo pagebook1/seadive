@@ -37,7 +37,7 @@ objc2 = "0.6.5"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
-resvg = "0.44"
+resvg = "0.51"
 
 [dev-dependencies]
 hound = "3.5.1"
