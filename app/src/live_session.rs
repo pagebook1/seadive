@@ -68,7 +68,9 @@ fn wait_for_final(text: &str) -> bool {
     ]
         .iter()
         .any(|prefix| request.starts_with(prefix))
-        || request.split_whitespace().any(|word| word == "search")
+        || request.split_whitespace().any(|word| {
+            word.trim_matches(|ch: char| ch.is_ascii_punctuation()) == "search"
+        })
         || crate::quick::resolve(text).is_some()
 }
 

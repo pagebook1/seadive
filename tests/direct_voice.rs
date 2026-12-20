@@ -101,3 +101,22 @@ fn local_names_only_affect_exact_spoken_github_queries() {
         assert_eq!(vocab.correct(input), input);
     }
 }
+
+#[test]
+fn punctuation_after_search_does_not_start_a_partial_task() {
+    let now = Instant::now();
+    let mut session = LiveSession::new(now);
+    session.on_partial("Get hub search, V2", now);
+    assert_eq!(session.tick(now + Duration::from_millis(710), false), None);
+    let text = updraft_voice::normalize_dictation("Get hub search, Ocean V2");
+    assert_eq!(text, "GitHub search Ocean V2");
+    assert_eq!(quick_label(text.clone()), Some("Search"));
+    assert_eq!(
+        session.on_final(&text, now + Duration::from_millis(840), false),
+        Some(LiveAction::StartTask(text))
+    );
+    assert_eq!(
+        updraft_voice::normalize_dictation("Search Google for get hub search, Ocean"),
+        "Search Google for get hub search, Ocean"
+    );
+}
