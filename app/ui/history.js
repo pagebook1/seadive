@@ -15,6 +15,7 @@
       case "failed":
         return "badge-danger";
       case "stopped":
+      case "partial":
       case "asked":
       case "needs_permission":
         return "badge-warning";
@@ -105,7 +106,7 @@
             <span class="badge" title="${escapeHtml(s.model)}">${escapeHtml(modelLabel(s.model))}</span>
             <span class="muted small-text">${escapeHtml(formatTime(s.started_at))}</span>
           </div>
-          ${s.result ? `<p class="muted">${escapeHtml(s.result)}</p>` : ""}
+          ${s.result ? `<p class="muted">${escapeHtml(s.result).replace(/\n/g, "<br>")}</p>` : ""}
         </div>
         <button id="delete-task-btn" class="danger-button small" type="button">Delete</button>
       </header>
@@ -185,6 +186,12 @@
   });
 
   async function init() {
+    await listen("visibility", (event) => {
+      if (event.payload?.visible) {
+        selectedId = null;
+        loadTasks();
+      }
+    });
     await listen("history-updated", () => loadTasks());
     await initTheme();
     await loadTasks();

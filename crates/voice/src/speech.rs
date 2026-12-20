@@ -23,33 +23,39 @@ use crate::Recording;
 pub(crate) const RECOGNITION_TIMEOUT: Duration = Duration::from_secs(45);
 pub(crate) const PERMISSION_TIMEOUT: Duration = Duration::from_secs(120);
 
+const HINTS: &[&str] = &[
+    "Facebook",
+    "Messenger",
+    "Instagram",
+    "WhatsApp",
+    "TikTok",
+    "GitHub",
+    "GitHub.com",
+    "YouTube",
+    "Google Chrome",
+    "Safari",
+    "Firefox",
+    "Gmail",
+    "Google Drive",
+    "Slack",
+    "Discord",
+    "Spotify",
+    "Notion",
+    "Figma",
+    "Zoom",
+    "VS Code",
+    "Xcode",
+    "Terminal",
+    "TextEdit",
+    "Calculator",
+    "Finder",
+    "System Settings",
+    "Seadive",
+];
+
 /// Apply the same vocabulary to each fresh live request and to push-to-talk.
 pub(crate) fn configure_request(request: &SFSpeechRecognitionRequest, partials: bool) {
-    let hints = [
-        "GitHub",
-        "GitHub.com",
-        "YouTube",
-        "Google Chrome",
-        "Safari",
-        "Firefox",
-        "Gmail",
-        "Google Drive",
-        "Slack",
-        "Discord",
-        "Spotify",
-        "Notion",
-        "Figma",
-        "Zoom",
-        "VS Code",
-        "Xcode",
-        "Terminal",
-        "TextEdit",
-        "Calculator",
-        "Finder",
-        "System Settings",
-        "Seadive",
-    ]
-    .map(NSString::from_str);
+    let hints: Vec<_> = HINTS.iter().map(|s| NSString::from_str(s)).collect();
     // SAFETY: The request is configured before recognition starts. Speech
     // copies the typed array of short phrases (well below its limit of 100).
     unsafe {
@@ -208,11 +214,7 @@ define_class!(
         }
 
         #[unsafe(method(speechRecognitionTask:didFinishSuccessfully:))]
-        fn did_finish_successfully(
-            &self,
-            task: &SFSpeechRecognitionTask,
-            successfully: bool,
-        ) {
+        fn did_finish_successfully(&self, task: &SFSpeechRecognitionTask, successfully: bool) {
             // SAFETY: `task` is a valid `SFSpeechRecognitionTask` reference from Speech framework.
             let error_msg = unsafe { task.error().map(|e| e.localizedDescription().to_string()) };
             if debug_audio_enabled() {
@@ -261,7 +263,9 @@ pub(crate) fn create_temp_wav(recording: &Recording) -> anyhow::Result<NamedTemp
     {
         let mut writer = BufWriter::new(temp_file.as_file_mut());
         write_wav_to(&mut writer, recording)?;
-        writer.flush().context("failed to flush temporary WAV file")?;
+        writer
+            .flush()
+            .context("failed to flush temporary WAV file")?;
     }
 
     Ok(temp_file)
@@ -291,9 +295,9 @@ pub(crate) fn recv_oneshot_timeout<T: Send + 'static>(
                 handle.block_on(async move {
                     match tokio::time::timeout(timeout, rx).await {
                         Ok(Ok(val)) => Ok(val),
-                        Ok(Err(_)) => Err(anyhow::anyhow!(
-                            "callback dropped without sending a result"
-                        )),
+                        Ok(Err(_)) => {
+                            Err(anyhow::anyhow!("callback dropped without sending a result"))
+                        }
                         Err(_) => Err(anyhow::anyhow!(
                             "timed out after {}s waiting for macOS callback",
                             timeout.as_secs()
@@ -310,9 +314,7 @@ pub(crate) fn recv_oneshot_timeout<T: Send + 'static>(
             rt.block_on(async move {
                 match tokio::time::timeout(timeout, rx).await {
                     Ok(Ok(val)) => Ok(val),
-                    Ok(Err(_)) => Err(anyhow::anyhow!(
-                        "callback dropped without sending a result"
-                    )),
+                    Ok(Err(_)) => Err(anyhow::anyhow!("callback dropped without sending a result")),
                     Err(_) => Err(anyhow::anyhow!(
                         "timed out after {}s waiting for macOS callback",
                         timeout.as_secs()
@@ -341,7 +343,10 @@ pub(crate) unsafe fn select_on_device_recognizer() -> anyhow::Result<Retained<SF
     }
     candidates.push(NSLocale::currentLocale());
     let en_us = NSString::from_str("en-US");
-    candidates.push(NSLocale::initWithLocaleIdentifier(NSLocale::alloc(), &en_us));
+    candidates.push(NSLocale::initWithLocaleIdentifier(
+        NSLocale::alloc(),
+        &en_us,
+    ));
 
     let mut tried = Vec::with_capacity(3);
     for locale in candidates {
@@ -381,7 +386,93 @@ pub fn transcribe(recording: &Recording) -> anyhow::Result<String> {
     run_blocking(|| transcribe_inner(recording))
 }
 
+/// The bundled SpeechAnalyzer transcriber supports English only. Keep the
+/// existing locale selection for other languages and older systems.
+fn try_speech_analyzer(recording: &Recording) -> Option<String> {
+    use crate::audio::TARGET_SAMPLE_RATE;
+    use std::process::Stdio;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    if recording.sample_rate != TARGET_SAMPLE_RATE
+        || recording.samples.len() > 60 * TARGET_SAMPLE_RATE as usize
+    {
+        return None;
+    }
+    let helper = std::env::current_exe()
+        .ok()?
+        .with_file_name("seadive-speech");
+    if !helper.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let language = autoreleasepool(|_| {
+        NSLocale::preferredLanguages()
+            .firstObject()
+            .map(|s| s.to_string())
+    })?;
+    if language.split(['-', '_']).next()? != "en" {
+        return None;
+    }
+
+    // This synchronous API can run inside a current-thread runtime. Isolate
+    // the async pipes so even a helper stalled before reading PCM times out.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .spawn_scoped(scope, || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .ok()?;
+                runtime.block_on(async {
+                    let mut child = tokio::process::Command::new(helper)
+                        .args(HINTS.iter().flat_map(|hint| ["--hint", *hint]))
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                        .ok()?;
+                    let exchange = async {
+                        let mut input = child.stdin.take()?;
+                        let pcm: Vec<u8> = recording
+                            .samples
+                            .iter()
+                            .flat_map(|s| s.to_le_bytes())
+                            .collect();
+                        input.write_all(&pcm).await.ok()?;
+                        drop(input);
+                        let mut text = String::new();
+                        child
+                            .stdout
+                            .take()?
+                            .take(16385)
+                            .read_to_string(&mut text)
+                            .await
+                            .ok()?;
+                        if text.len() > 16384 || !child.wait().await.ok()?.success() {
+                            return None;
+                        }
+                        let text = text.trim();
+                        (!text.is_empty()).then(|| text.to_owned())
+                    };
+                    match tokio::time::timeout(Duration::from_secs(3), exchange).await {
+                        Ok(Some(text)) => Some(text),
+                        _ => {
+                            let _ = child.kill().await;
+                            None
+                        }
+                    }
+                })
+            })
+            .ok()?
+            .join()
+            .ok()?
+    })
+}
+
 fn transcribe_inner(recording: &Recording) -> anyhow::Result<String> {
+    if let Some(text) = try_speech_analyzer(recording) {
+        return Ok(text);
+    }
     // Create the NamedTempFile drop guard first (random name, 0600 perms), then write WAV data.
     let temp_wav = create_temp_wav(recording)?;
     let path_str = temp_wav

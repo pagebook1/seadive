@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use updraft_protocol::Command;
 
-pub use agent::Agent;
+pub use agent::{workbench_request, Agent};
 
 /// A captured screenshot frame in screenshot pixel coordinates.
 #[derive(Debug, Clone)]
@@ -78,6 +78,7 @@ pub enum AgentEvent {
     },
     Said(String),
     Revised(String),
+    Clarifying(String),
     Asked(String),
     Finished {
         summary: String,

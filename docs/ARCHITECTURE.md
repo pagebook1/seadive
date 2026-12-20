@@ -65,7 +65,7 @@ pub struct AgentConfig { pub model: String, pub max_turns: u32 }   // model defa
 pub enum StepStatus { About, Done, Skipped(String), Failed(String) }
 pub enum AgentEvent {
     Started { task: String }, Thinking { turn: u32 },
-    Step { n: u32, cmd: Command, status: StepStatus },   // About is sent ~60 ms before acting so the UI can animate the cursor
+    Step { n: u32, cmd: Command, status: StepStatus },   // Pointer actions reserve 60 ms for animation
     Said(String), Revised(String), Asked(String), Finished { summary: String }, Failed { error: String }, Stopped,
 }
 pub struct Agent;
@@ -82,7 +82,7 @@ pub mod claude {
 }
 ```
 
-Persistent session per task: one `claude -p` process is pre-warmed before the first screenshot and reused across all turns (killed on task end, stop, or drop). Each turn captures a frame, writes one stream-json user message (task or live revision + short step history + base64 JPEG image block) to stdin, and reads assistant lines until that turn's `result` event → parse each complete line as it streams → `assess` → `Gate` for `Confirm`, skip `Blocked` → emit `About`, wait 60 ms, execute → next turn. If a live update arrives on `updates`, the currently executing command finishes, remaining commands in the turn are dropped, `AgentEvent::Revised` is emitted, and the next turn starts immediately with a fresh screenshot and `"The user just said: \"<update>\". Revise: continue, change course, or stop, as they want."`. Ends on `done`, `ask`, stop token, max turns, or a CLI error.
+Persistent session per task: one `claude -p` process is pre-warmed before the first screenshot and reused across all turns (killed on task end, stop, or drop). Each turn captures a frame, writes one stream-json user message (task or live revision + short step history + base64 JPEG image block) to stdin, and reads assistant lines until that turn's `result` event → parse each complete line as it streams → `assess` → `Gate` for `Confirm`, skip `Blocked` → emit `About`, wait only for the remaining input gap or cursor animation, execute → next turn. If a live update arrives on `updates`, the currently executing command finishes, remaining commands in the turn are dropped, `AgentEvent::Revised` is emitted, and the next turn starts immediately with a fresh screenshot and `"The user just said: \"<update>\". Revise: continue, change course, or stop, as they want."`. Ends on `done`, `ask`, stop token, max turns, or a CLI error.
 
 Claude CLI invocation (locked down, plan billing):
 `claude -p --input-format stream-json --output-format stream-json --verbose --model <model> --system-prompt <SYSTEM_PROMPT> --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence --setting-sources project`
@@ -106,9 +106,13 @@ Claude CLI invocation (locked down, plan billing):
 
 ## App (`updraft-app`)
 
-Every task acts (there is no preview mode). Default model Haiku 5.5 for speed.
+Every task acts (there is no preview mode). Sonnet 5.5 is the default for planned tasks. Direct actions do not start a planner.
 
-Before starting the planner, the app checks typed and spoken tasks against `app/src/quick.rs`. A recognized single app launch, HTTPS destination or search that passes the protocol risk check goes straight to macOS Launch Services. History records one step under Direct. Success means macOS accepted the launch. Seadive does not inspect the resulting page. Other tasks follow the normal agent loop.
+Before starting the planner, the app uses `app/src/intent.rs` to preserve an explicitly requested browser and `app/src/quick.rs` to parse the entire remaining instruction. A search that needs private context, another action or an unknown destination falls back to the planner. A recognized single app launch, HTTPS destination or search that passes the protocol risk check goes straight to macOS Launch Services. History records one step under Direct. Success means macOS accepted the launch. Seadive does not inspect the resulting page. Other tasks follow the normal agent loop.
+
+The planner receives the screenshot while a background worker saves its thumbnail. A turn is limited to eight commands. After launching an app or link, the agent captures a new frame before sending input. Explicit waits count toward settling. A change of focus or a live revision can invalidate a predicted sequence.
+
+Voice recognition waits for a final transcript on navigation and searches. The default quiet period is 800 ms. A complete multiword search can shorten it to 500 ms, or 320 ms for an exact local alias. Changing the partial invalidates the previous hint.
 
 Windows (all from `app/ui/*.html`, styles only from the theme):
 1. **Tray** (menu bar icon): New task (⌥Space), History, Settings, Quit. Icon changes while a task runs.
@@ -118,8 +122,8 @@ Windows (all from `app/ui/*.html`, styles only from the theme):
    - Critical warnings (stop-key watcher failure, blind capture, permission) show on the pill line in the warning colour for a few seconds instead of being hidden.
 3. **Agent cursor overlay**: full-screen, transparent, click-through window. Before each pointer step it glides a soft glowing cursor to the target and plays a ripple on click. Hidden when idle.
 4. **Confirm sheet**: when `Gate::confirm` is asked, the pill expands with the reason and Allow / Stop buttons (Esc = Stop).
-5. **Onboarding** (first launch, also from Settings): Welcome → Screen Recording → Accessibility → Input Monitoring → Microphone + Speech → Claude Code sign-in check → Try a task. Each step shows live status and an "Open System Settings" button.
-6. **Settings**: model (Haiku 5.5 default, Sonnet 5.5, Opus 5.5), shortcut, confirm-risky toggle (on), launch at login, appearance (system/dark/light), re-run onboarding. A stored `default_mode` from older versions is ignored and dropped on the next save; an explicit model choice is kept.
+5. **Onboarding** opens on first launch and from Settings. Permissions & Setup checks Mac permissions while visible. CLI sign-in is checked separately at entry, on focus and on request. The floating helper offers only the running app bundle as a native file drag. Users authorize access in macOS.
+6. **Settings**: model (Haiku 5.5, Sonnet 5.5 default, Opus 5.5), shortcut, confirm-risky toggle (on), launch at login, appearance (system/dark/light), re-run onboarding. A stored `default_mode` from older versions is ignored and dropped on the next save; an explicit model choice is kept.
 7. **History**: list of past tasks (time, model, task text, result), detail view with model name, each step, status and a small thumbnail of the frame. Stored in SQLite at `~/Library/Application Support/Updraft/history.sqlite`; thumbnails as JPEG files next to it. New rows store mode `act`; old `preview` rows still load.
 
 Stop rules: Act rules always (`StopTriggers::act()`): double Esc from any app, or moving the real mouse while the executor is armed. Every stop path (Stop button, island Esc, confirm Stop, double Esc, mouse move) also ends live listening, so later speech does not start another task.
@@ -135,3 +139,9 @@ Voice (continuous listening, `voice_controller.rs` + pure `live_session.rs`):
 Settings file: `~/Library/Application Support/Updraft/settings.json`. Bundle id `dev.updraft.app`.
 
 Serialization: `AgentEvent` and `StepStatus` use `#[serde(tag = "type", content = "data", rename_all = "snake_case")]`, so the UI receives `{ "type": "step", "data": { "n": 1, "cmd": {...}, "status": { "type": "about" } } }`.
+
+### Direct task context and speech
+
+The app resolves explicit follow-ups against an in-process TaskMemory before dispatch. It checks the generated link and the original request through the normal safety policy. Only successful direct browser handoffs update memory. The app keeps the most recent eligible URL for up to 12 hosts and a separately timed GitHub owner for 15 minutes. Memory never supplies prompt text to the planner.
+
+For English push-to-talk, the voice crate looks beside the executable for the optional macOS 26 seadive-speech helper. It streams 16 kHz mono PCM to Apple SpeechAnalyzer and waits up to three seconds before falling back to the existing on-device recognizer. Live recognition keeps its streaming path. Both feed the same voice-only correction layer.

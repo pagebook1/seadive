@@ -210,3 +210,10 @@ button:focus-visible, .switch input:focus-visible + .switch-slider { outline:2px
   background: var(--danger);
   transform: none;
 }
+
+/* Permission setup */
+:root {
+  --setup-icon-size: 64px;
+  --setup-row: 62px;
+  --setup-action: 102px;
+}

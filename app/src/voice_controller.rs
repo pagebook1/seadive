@@ -271,6 +271,10 @@ impl VoiceController {
         self.lock().kind == Some(VoiceKind::Live)
     }
 
+    pub(crate) fn live_token(&self) -> Option<CancellationToken> {
+        self.lock().live_stop.clone()
+    }
+
     /// Called when the global shortcut (Option+Space) is pressed.
     /// A short press toggles live listening (on release). Holding past 300 ms with nothing
     /// running is push-to-talk (the fallback).
@@ -713,8 +717,10 @@ async fn drive_live(
                 None => break,
                 Some(LiveEvent::Partial(text)) => {
                     let (corrected, known) = app.state::<AppState>().vocabulary.recognize(&text);
-                    if known && !task_running(&app) {
-                        listener.hint_complete_phrase(&text);
+                    if !task_running(&app) {
+                        if let Some(quiet) = crate::dictation::endpoint_hint(&corrected, known) {
+                            listener.hint_complete_phrase(&text, quiet);
+                        }
                     }
                     session.on_partial(&corrected, Instant::now());
                     let _ = app.emit(
@@ -729,6 +735,13 @@ async fn drive_live(
                         "voice-partial",
                         VoicePartialPayload { text: text.trim().to_string(), is_final: true },
                     );
+                    if task_running(&app) && matches!(
+                        text.trim().trim_end_matches(['.', '!', '?']).to_ascii_lowercase().as_str(),
+                        "stop" | "stop task" | "cancel" | "cancel task" | "never mind" | "nevermind"
+                    ) {
+                        agent_runner::stop_task(&app);
+                        return;
+                    }
                     session.on_final(&text, Instant::now(), task_running(&app))
                 }
                 Some(LiveEvent::Error(message)) => {

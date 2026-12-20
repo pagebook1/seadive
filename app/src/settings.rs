@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri_plugin_global_shortcut::Shortcut;
 
-pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 pub const DEFAULT_SHORTCUT: &str = "Alt+Space";
 pub const DEFAULT_MAX_TURNS: u32 = 25;
 pub const MIN_MAX_TURNS: u32 = 1;
@@ -152,7 +152,7 @@ mod tests {
     #[test]
     fn settings_defaults_match_architecture() {
         let s = Settings::default();
-        assert_eq!(s.model, "claude-haiku-5-5");
+        assert_eq!(s.model, "claude-sonnet-5-5");
         assert_eq!(ALLOWED_MODELS[0], "claude-haiku-5-5");
         assert_eq!(ALLOWED_MODELS[1], "claude-sonnet-5-5");
         assert_eq!(ALLOWED_MODELS[2], "claude-opus-5-5");
@@ -197,7 +197,7 @@ mod tests {
         let loaded = load_from(&path);
         assert_eq!(loaded.appearance, Appearance::Dark);
         assert_eq!(loaded.model, DEFAULT_MODEL);
-        assert_eq!(loaded.model, "claude-haiku-5-5");
+        assert_eq!(loaded.model, "claude-sonnet-5-5");
         assert!(loaded.confirm_risky);
     }
 
@@ -206,14 +206,14 @@ mod tests {
         let dir = TempDir::new().expect("temp dir");
         let path = dir.path().join("settings.json");
 
-        // Legacy file with default_mode="preview" and no model -> defaults to Haiku.
+        // Legacy file with default_mode="preview" and no model -> defaults to Sonnet.
         fs::write(
             &path,
             r#"{"default_mode": "preview", "confirm_risky": false, "onboarding_completed": true}"#,
         )
         .expect("write legacy preview");
         let loaded = load_from(&path);
-        assert_eq!(loaded.model, "claude-haiku-5-5");
+        assert_eq!(loaded.model, "claude-sonnet-5-5");
         assert!(!loaded.confirm_risky);
         assert!(loaded.onboarding_completed);
 

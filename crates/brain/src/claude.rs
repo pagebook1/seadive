@@ -160,11 +160,20 @@ pub async fn sign_in_status() -> SignIn {
         return SignIn::Missing;
     };
 
-    let mut cmd = Command::new(&bin);
-    cmd.args(["auth", "status"])
+    check_sign_in(&bin).await
+}
+
+async fn check_sign_in(bin: &Path) -> SignIn {
+    // Match the planner's settings scope without loading a local project's configuration.
+    let Ok(dir) = tempfile::TempDir::new() else {
+        return SignIn::Unknown;
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args(["--setting-sources", "project", "auth", "status", "--json"])
+        .current_dir(dir.path())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .kill_on_drop(true);
     apply_safe_env(&mut cmd);
 
@@ -180,8 +189,17 @@ pub async fn sign_in_status() -> SignIn {
     };
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    parse_auth_status_json(&stdout)
+    match parse_auth_status_json(&stdout) {
+        // Claude exits with code 1 when it reports loggedIn=false.
+        SignIn::SignedOut => SignIn::SignedOut,
+        status if output.status.success() => status,
+        _ => SignIn::Unknown,
+    }
 }
+
+#[cfg(all(test, unix))]
+#[path = "../../../tests/signin.rs"]
+mod signin;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -232,6 +250,24 @@ fn apply_safe_env(cmd: &mut Command) {
             cmd.env(key, val);
         }
     }
+}
+
+// A comparison may span literal lines. Keep the entire final answer inert,
+// including any command-looking text embedded in a video title.
+pub(crate) fn answer_block(block: &str) -> std::borrow::Cow<'_, str> {
+    let trimmed = block.trim();
+    if let Some(answer) = trimmed.strip_prefix("done ") {
+        if trimmed.len() > MAX_SPLITTER_BUF_BYTES {
+            return "".into();
+        }
+        if answer.contains('\n') || updraft_protocol::parse_reply(trimmed).0.is_empty() {
+            let body = answer.trim().trim_matches('"');
+            if !body.is_empty() {
+                return format!("done {}", json!(body)).into();
+            }
+        }
+    }
+    block.into()
 }
 
 /// Incrementally splits streamed text chunks into complete lines,
@@ -388,7 +424,7 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum StreamLine {
     AssistantText(Vec<String>),
-    ResultOk,
+    ResultOk(Option<String>),
     ResultError(String),
     Ignore,
 }
@@ -431,12 +467,17 @@ pub(crate) fn parse_stream_json_line(line: &str) -> StreamLine {
             }
         }
         "result" => {
-            let is_error = val
-                .get("is_error")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if !is_error {
-                return StreamLine::ResultOk;
+            let subtype = val.get("subtype");
+            let error = val.get("is_error");
+            let success = subtype.is_some_and(|v| v == "success");
+            let no_error = error.and_then(|v| v.as_bool()) == Some(false);
+            if (success && (no_error || error.is_none())) || (subtype.is_none() && no_error) {
+                let text = val
+                    .get("result")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| s.len() <= MAX_SPLITTER_BUF_BYTES)
+                    .map(str::to_owned);
+                return StreamLine::ResultOk(text);
             }
             let message = val
                 .get("result")
@@ -462,6 +503,33 @@ pub(crate) fn parse_stream_json_line(line: &str) -> StreamLine {
             StreamLine::ResultError(message)
         }
         _ => StreamLine::Ignore,
+    }
+}
+
+fn forward_result(
+    text: &str,
+    lines: &UnboundedSender<String>,
+    stop: &CancellationToken,
+    interrupt: &CancellationToken,
+) {
+    let block = answer_block(text);
+    let commands = block.lines().filter(|s| !s.trim().is_empty());
+    // Validate before sending anything. In particular, never drop a malformed
+    // focus command and forward the keystrokes that follow it.
+    if block.len() > MAX_SPLITTER_BUF_BYTES
+        || commands
+            .clone()
+            .any(|s| updraft_protocol::parse_line(s).is_err())
+    {
+        return;
+    }
+    for command in commands {
+        if stop.is_cancelled()
+            || interrupt.is_cancelled()
+            || lines.send(command.to_owned()).is_err()
+        {
+            break;
+        }
     }
 }
 
@@ -498,6 +566,7 @@ pub(crate) fn build_user_message_json(req: &TurnRequest) -> anyhow::Result<Strin
         req.frame.width, req.frame.height
     ));
 
+    text.push_str("\nRespond in Seadive command lines only. The desktop executor carries out your commands. Use click X Y for visible controls, then inspect the next frame. No commentary outside commands.");
     let encoded_image = base64::engine::general_purpose::STANDARD.encode(&req.frame.image);
 
     let payload = json!({
@@ -716,7 +785,7 @@ async fn drain_turn_until_result(
         match next_line {
             Ok(Some(BoundedLine::Overflow)) => {}
             Ok(Some(BoundedLine::Line(raw_line))) => match parse_stream_json_line(&raw_line) {
-                StreamLine::ResultOk => return !stop.is_cancelled(),
+                StreamLine::ResultOk(_) => return !stop.is_cancelled(),
                 StreamLine::ResultError(_) => return false,
                 StreamLine::AssistantText(_) | StreamLine::Ignore => {}
             },
@@ -908,6 +977,7 @@ impl TurnRunner for ClaudeSession {
         }
 
         let mut splitter = LineSplitter::new();
+        let mut saw_text = false;
 
         loop {
             let next_line = tokio::select! {
@@ -931,6 +1001,7 @@ impl TurnRunner for ClaudeSession {
 
             match next_line {
                 Ok(Some(BoundedLine::Overflow)) => {
+                    saw_text = true; // An oversized event may have contained assistant text.
                     tracing::warn!(
                         "discarded stdout line exceeding {} bytes from claude CLI",
                         MAX_STDOUT_LINE_BYTES
@@ -939,7 +1010,8 @@ impl TurnRunner for ClaudeSession {
                 Ok(Some(BoundedLine::Line(raw_line))) => match parse_stream_json_line(&raw_line) {
                     StreamLine::AssistantText(blocks) => {
                         for block in blocks {
-                            for complete_line in splitter.push(&block) {
+                            saw_text |= !block.trim().is_empty();
+                            for complete_line in splitter.push(&answer_block(&block)) {
                                 if lines.send(complete_line).is_err() {
                                     if !stop.is_cancelled()
                                         && stdin_err.is_none()
@@ -978,7 +1050,7 @@ impl TurnRunner for ClaudeSession {
                             }
                         }
                     }
-                    StreamLine::ResultOk => {
+                    StreamLine::ResultOk(result) => {
                         if let Some(rem) = splitter.finish() {
                             let _ = lines.send(rem);
                         }
@@ -994,6 +1066,11 @@ impl TurnRunner for ClaudeSession {
                             return Err(anyhow!(
                                 "failed writing to claude stdin: {e} (stderr: {stderr_msg})"
                             ));
+                        }
+                        // The result normally repeats the assistant. Only accept a complete
+                        // command-only reply when the turn had no assistant text at all.
+                        if let Some(text) = result.filter(|_| !saw_text) {
+                            forward_result(&text, &lines, &stop, &interrupt);
                         }
                         // Keep the persistent process alive for the next turn.
                         *guard = Some(proc);
@@ -1071,6 +1148,8 @@ impl TurnRunner for ClaudeSession {
 mod tests {
     use super::*;
     use crate::Frame;
+    #[cfg(unix)]
+    include!("../../../tests/stream_flow.rs");
     use std::sync::Arc;
 
     #[test]
@@ -1133,7 +1212,10 @@ mod tests {
         );
 
         let ok_res = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
-        assert_eq!(parse_stream_json_line(ok_res), StreamLine::ResultOk);
+        assert_eq!(
+            parse_stream_json_line(ok_res),
+            StreamLine::ResultOk(Some("done".into()))
+        );
 
         let err_res =
             r#"{"type":"result","subtype":"error","is_error":true,"result":"rate limit exceeded"}"#;

@@ -1,42 +1,38 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <title>Welcome to Seadive</title>
-  <link rel="stylesheet" href="theme.css" />
-  <link rel="stylesheet" href="app.css" />
+  <meta charset="utf-8">
+  <title>Seadive Setup</title>
+  <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <main class="page-container">
+  <main class="page-container setup-page" id="setup">
     <header class="page-header">
-      <div class="page-title-group">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64" fill="currentColor">
-            <path d="M60 11C40 -3 11 6 11 22C11 39 41 34 41 43C41 50 22 53 3 42C17 65 54 62 54 42C54 25 24 29 24 21C24 14 39 14 42 23Q47 13 60 11Z"/>
-            <circle cx="54" cy="22" r="4"/>
-          </svg>
-        </span>
-        <div>
-          <h2>Seadive Setup</h2>
-          <div id="step-counter" class="muted small-text">Step 1 of 7</div>
-        </div>
-      </div>
-      <div id="step-dots" class="step-dots" aria-label="Setup progress"></div>
+      <div><h1>Set up Seadive</h1><span class="muted">Choose what Seadive can access on this Mac.</span></div>
+      <span id="progress" class="badge badge-accent" role="status">Checking access…</span>
     </header>
-
-    <section class="card onboarding-card">
-      <div id="step-content" class="onboarding-body"></div>
-
-      <footer class="onboarding-footer">
-        <button id="prev-btn" class="secondary" type="button">Back</button>
-        <div class="onboarding-actions">
-          <button id="skip-btn" class="secondary small" type="button">Skip setup</button>
-          <button id="next-btn" class="primary" type="button">Continue</button>
-        </div>
-      </footer>
-    </section>
+    <aside class="setup-drag" id="drag-area">
+      <img src="setup-icon.png" alt="Drag Seadive.app" title="Drag the app into a supported permission list" draggable="false" id="app-icon">
+      <div>
+        <h3 id="drop-title">Drag Seadive into System Settings</h3>
+        <span class="muted" id="drop-hint">Open Accessibility or Screen Recording below. If Seadive is missing, drag this icon into the list or use the + button.</span>
+      </div>
+      <button type="button" class="secondary small" id="finder">Show in Finder</button>
+    </aside>
+    <section id="checks" class="card" aria-label="Setup checklist"></section>
+    <div id="panel-help" class="hidden">
+      <span class="badge" id="panel-status" role="status">Checking…</span>
+      <button type="button" id="reopen" class="secondary small">Open Settings</button>
+    </div>
+    <div id="setup-error" role="alert"></div>
+    <footer class="onboarding-footer">
+      <span id="footnote" class="muted small-text">Return anytime from the Seadive menu. Restart if macOS asks.</span>
+      <button type="button" class="secondary small" id="refresh">Check again</button>
+      <button type="button" class="primary small" id="finish">Finish later</button>
+      <button type="button" class="primary small hidden" id="back">Back to setup</button>
+    </footer>
   </main>
-
   <script src="common.js"></script>
   <script src="onboarding.js"></script>
 </body>

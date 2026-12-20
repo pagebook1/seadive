@@ -135,6 +135,80 @@ impl MouseArmController {
     }
 }
 
+use crate::intent::TabMode;
+
+async fn open_browser_link(url: &str, browser: Option<&str>, mode: TabMode) -> anyhow::Result<()> {
+    let chrome = browser.map_or_else(updraft_os::chrome_is_default, |b| b == "Google Chrome");
+    if chrome && url.starts_with("https://") {
+        if updraft_os::navigate_chrome_tracked(url, mode == TabMode::Current, mode == TabMode::New).await? {
+            return Ok(());
+        }
+        if mode == TabMode::Current {
+            anyhow::bail!("Select a regular Chrome tab first. No new tab was opened.");
+        }
+    }
+    updraft_os::launch_link_in(url, browser).await
+}
+
+struct BrowserExecutor {
+    inner: MacExecutor,
+    browser: Option<&'static str>,
+    mode: TabMode,
+    in_page: bool,
+    chrome_navigation: bool,
+    manage_tabs: bool,
+    navigated: AtomicBool,
+    workbench: Mutex<Option<updraft_os::WorkbenchTab>>,
+}
+
+#[async_trait]
+impl Executor for BrowserExecutor {
+    async fn run(&self, cmd: &Command, frame: &Frame) -> anyhow::Result<()> {
+        if matches!(cmd, Command::Open { app } if app.eq_ignore_ascii_case("Chrome Workbench")) {
+            let target = updraft_os::focus_workbench().await?;
+            *self.workbench.lock().unwrap() = Some(target);
+            return Ok(());
+        }
+        let bound = *self.workbench.lock().unwrap();
+        if let Some(tab) = bound {
+            if matches!(cmd, Command::Key { .. } | Command::Type { .. } | Command::Press { .. } | Command::Click { .. }) {
+                tab.verify().await?;
+            }
+        }
+        if self.manage_tabs {
+            if let Command::Key { combo } = cmd {
+                if crate::intent::creates_browser_surface(combo) {
+                    anyhow::bail!("Use a URL command to navigate. Seadive manages the requested Chrome tab.");
+                }
+            }
+        }
+        if self.in_page {
+            match cmd {
+                Command::Url { .. } => anyhow::bail!("Use the controls on the existing page. Do not navigate away."),
+                Command::Key { combo } if matches!(combo.to_ascii_lowercase().as_str(),
+                    "cmd+t" | "cmd+n" | "cmd+l" | "cmd+w" | "cmd+shift+n") =>
+                    anyhow::bail!("Stay on the current page and use its controls."),
+                _ => {}
+            }
+        }
+        if let Command::Url { url } = cmd {
+            if self.chrome_navigation && url.starts_with("https://") {
+                // A request for a new tab applies once, not to every research step.
+                if self.navigated.load(Ordering::Relaxed) {
+                    if !updraft_os::navigate_chrome_continuation(url).await? {
+                        anyhow::bail!("The Chrome tab for this task is no longer available. No other tab was changed.");
+                    }
+                } else {
+                    open_browser_link(url, self.browser, self.mode).await?;
+                }
+                self.navigated.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+        }
+        self.inner.run(cmd, frame).await
+    }
+}
+
 struct ArmedExecutor<E> {
     inner: E,
     arm: Option<MouseArmController>,
@@ -181,6 +255,8 @@ struct AgentWarningPayload {
     message: String,
 }
 
+type Thumbnail = Arc<Mutex<Option<tokio::sync::watch::Receiver<Option<String>>>>>;
+
 struct CapturingScreen {
     inner: MacScreen,
     app: AppHandle,
@@ -189,7 +265,7 @@ struct CapturingScreen {
     turn_counter: AtomicU32,
     warned_blind: AtomicBool,
     latest_frame_size: Arc<Mutex<(u32, u32)>>,
-    latest_thumb: Arc<Mutex<Option<String>>>,
+    latest_thumb: Thumbnail,
 }
 
 #[async_trait]
@@ -224,15 +300,15 @@ impl Screen for CapturingScreen {
         let history = self.history.clone();
         let task_id = self.task_id;
         let image = frame.image.clone();
-        let thumb_result =
-            tokio::task::spawn_blocking(move || history.save_thumbnail(task_id, turn, &image))
-                .await;
-
-        if let Ok(Ok(filename)) = thumb_result {
-            if let Ok(mut slot) = self.latest_thumb.lock() {
-                *slot = Some(filename);
-            }
+        // Let the planner consume the screenshot while history encodes its thumbnail.
+        // Each frame gets its own receiver so late work cannot overwrite a newer turn.
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        if let Ok(mut slot) = self.latest_thumb.lock() {
+            *slot = Some(rx);
         }
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(history.save_thumbnail(task_id, turn, &image).ok());
+        });
 
         Ok(frame)
     }
@@ -408,17 +484,7 @@ pub fn validate_task_text(task: &str) -> Result<String, String> {
 }
 
 pub fn quick_command(task: &str) -> Option<Command> {
-    use crate::quick::{resolve, Quick};
-    let task = validate_task_text(task).ok()?;
-    let cmd = match resolve(&task)? {
-        Quick::Url(url) => Command::Url { url },
-        Quick::App(app) => Command::Open { app },
-    };
-    matches!(
-        updraft_protocol::assess(&cmd, &task),
-        updraft_protocol::Risk::Safe
-    )
-    .then_some(cmd)
+    crate::intent::plan(task).map(|plan| plan.command)
 }
 
 async fn run_quick(
@@ -426,10 +492,11 @@ async fn run_quick(
     history: HistoryStore,
     task_id: i64,
     task: String,
-    cmd: Command,
+    plan: crate::intent::DirectPlan,
     stop: CancellationToken,
 ) {
-    let _ = app.emit("agent", &AgentEvent::Started { task });
+    let crate::intent::DirectPlan { command: cmd, browser } = plan;
+    let _ = app.emit("agent", &AgentEvent::Started { task: task.clone() });
     let step = |status| {
         let _ = app.emit(
             "agent",
@@ -443,7 +510,7 @@ async fn run_quick(
     step(StepStatus::About);
     let result = match &cmd {
         _ if stop.is_cancelled() => None,
-        Command::Url { url } => Some(updraft_os::launch_link(url).await),
+        Command::Url { url } => Some(open_browser_link(url, browser, crate::intent::tab_mode(&task)).await),
         Command::Open { app } => {
             let name = app.clone();
             tokio::task::spawn_blocking(move || {
@@ -457,10 +524,18 @@ async fn run_quick(
 
     let (status, message, event) = match result {
         Some(Ok(())) => {
+            if let Command::Url { url } = &cmd {
+                let body = crate::intent::browser_request(&task).map_or(task.as_str(), |(_, body)| body);
+                app.state::<AppState>()
+                    .memory.lock().expect("task memory poisoned")
+                    .remember(body, url, std::time::Instant::now());
+            }
             step(StepStatus::Done);
             let summary = match &cmd {
                 Command::Open { app } => format!("Opened {app}"),
-                _ => "Sent the link to your browser".to_owned(),
+                Command::Url { url } if url == "https://charts.youtube.com/charts/TrendingVideos" =>
+                    "Sent YouTube’s regional Trending Music Videos chart to your browser.".into(),
+                _ => format!("Sent the link to {}", browser.unwrap_or("your browser")),
             };
             (
                 "finished",
@@ -482,7 +557,10 @@ async fn run_quick(
         if let Err(err) = history.finish_direct(
             task_id,
             command_kind(&cmd),
-            &describe_command(&cmd),
+            &match browser {
+                Some(name) => format!("{} in {name}", describe_command(&cmd)),
+                None => describe_command(&cmd),
+            },
             status,
             &message,
         ) {
@@ -498,13 +576,13 @@ async fn run_quick(
 pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
     let trimmed = validate_task_text(&task)?;
 
-    let quick = quick_command(&trimmed);
     let (updates_tx, updates_rx) = mpsc::unbounded_channel::<String>();
-    let (settings, history, stop_token) = {
+    let (settings, history, stop_token, quick) = {
         let state = app.state::<AppState>();
         let settings = state.current_settings();
 
         let stop_token = CancellationToken::new();
+        let quick;
         {
             let mut active = state
                 .active_stop
@@ -513,13 +591,26 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
             if active.is_some() {
                 return Err("A task is already running".to_string());
             }
+            let mut memory = state.memory.lock().expect("task memory poisoned");
+            if matches!(trimmed.trim_end_matches(['.', '!', '?']).to_ascii_lowercase().as_str(),
+                "forget recent tasks" | "clear task memory") {
+                memory.clear();
+                updraft_os::forget_chrome_tab();
+                drop(memory);
+                drop(active);
+                let _ = app.emit("agent", &AgentEvent::Finished {
+                    summary: "Cleared short-term task memory".into(),
+                });
+                return Ok(());
+            }
+            quick = crate::intent::with_memory(&trimmed, &memory, std::time::Instant::now())?;
             *active = Some(stop_token.clone());
         }
         if let Ok(mut updates) = state.active_updates.lock() {
             *updates = quick.is_none().then_some(updates_tx);
         }
 
-        (settings, state.history.clone(), stop_token)
+        (settings, state.history.clone(), stop_token, quick)
     };
 
     let history_create = history.clone();
@@ -591,7 +682,7 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
         display_size.0.round() as u32,
         display_size.1.round() as u32,
     )));
-    let latest_thumb: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let latest_thumb: Thumbnail = Arc::new(Mutex::new(None));
     let stop_reason: Arc<Mutex<Option<StopReason>>> = Arc::new(Mutex::new(None));
 
     let cfg = AgentConfig {
@@ -625,7 +716,12 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                         }
                     }
                     StepStatus::Done | StepStatus::Skipped(_) | StepStatus::Failed(_) => {
-                        let thumb = thumb_events.lock().ok().and_then(|g| g.clone());
+                        let pending = thumb_events.lock().ok().and_then(|g| g.clone());
+                        let thumb = if let Some(mut rx) = pending {
+                            let _ = rx.changed().await;
+                            let path = rx.borrow().clone();
+                            path
+                        } else { None };
                         let kind = command_kind(cmd).to_string();
                         let (detail, status_str) = match status {
                             StepStatus::Done => (describe_command(cmd), "done"),
@@ -657,7 +753,12 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                     let h = history_events.clone();
                     let summary = summary.clone();
                     let _ = tokio::task::spawn_blocking(move || {
-                        let _ = h.finish_task(task_id, "finished", &summary);
+                        let status = if summary.trim_start().to_ascii_lowercase().starts_with("partial:") {
+                            "partial"
+                        } else {
+                            "finished"
+                        };
+                        let _ = h.finish_task(task_id, status, &summary);
                     })
                     .await;
                 }
@@ -691,6 +792,7 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                 }
                 AgentEvent::Started { .. }
                 | AgentEvent::Thinking { .. }
+                | AgentEvent::Clarifying(_)
                 | AgentEvent::Said(_)
                 | AgentEvent::Revised(_) => {}
             }
@@ -752,9 +854,29 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
             None
         };
 
+        let browser = crate::intent::browser_request(&trimmed).map(|(browser, _)| browser);
+        let mode = crate::intent::tab_mode(&trimmed);
+        let in_page = crate::intent::page_interaction(&trimmed) && mode != TabMode::New;
+        let chrome_navigation = browser.map_or_else(updraft_os::chrome_is_default, |b| b == "Google Chrome");
+        // Let the planner read the source screen before switching tabs.
+        let needs_chrome = !updraft_brain::workbench_request(&trimmed)
+            && chrome_navigation && mode != TabMode::New
+            && (browser.is_some() || updraft_protocol::youtube_research(&trimmed));
+        let focused = needs_chrome && !stop_token.is_cancelled()
+            && tokio::task::spawn_blocking(updraft_os::focus_existing_chrome)
+                .await.unwrap_or(false);
         let mac_screen = MacScreen::new();
         let exec = Arc::new(ArmedExecutor {
-            inner: MacExecutor::with_screen(&mac_screen),
+            inner: BrowserExecutor {
+                inner: MacExecutor::with_screen(&mac_screen),
+                browser,
+                mode,
+                in_page,
+                chrome_navigation,
+                manage_tabs: chrome_navigation && (browser.is_some() || updraft_protocol::youtube_research(&trimmed)),
+                navigated: AtomicBool::new(false),
+                workbench: Mutex::new(None),
+            },
             arm: mouse_arm.clone(),
         });
         let screen = Arc::new(CapturingScreen {
@@ -774,10 +896,17 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
             mouse_arm,
         });
 
-        let agent = Agent::new(cfg, screen, exec, gate);
-        let run_result = agent
-            .run_with_updates(&trimmed, ev_tx, stop_token.clone(), updates_rx)
-            .await;
+        let agent = Agent::new(cfg, screen, exec, gate)
+            .with_live_listener(app_run.state::<AppState>().voice.live_token());
+        let run_result = if needs_chrome && (in_page || mode == TabMode::Current)
+            && !focused && !stop_token.is_cancelled() {
+            let error = "Bring the Chrome page you want to use to the front and try again.";
+            let _ = ev_tx.send(AgentEvent::Failed { error: error.into() });
+            drop(ev_tx);
+            Err(anyhow::anyhow!(error))
+        } else {
+            agent.run_with_updates(&trimmed, ev_tx, stop_token.clone(), updates_rx).await
+        };
 
         // ev_tx was moved into agent.run and dropped on return; drain all emitted events first.
         let saw_terminal = forward_handle.await.unwrap_or(false);

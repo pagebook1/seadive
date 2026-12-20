@@ -270,7 +270,7 @@ enum DelegateMessage {
 
 struct DelegateInbox {
     // A hint is scoped to one exact partial. Later words invalidate it.
-    complete_phrase: Mutex<Option<String>>,
+    complete_phrase: Mutex<Option<(String, Duration)>>,
     queue: Mutex<VecDeque<DelegateMessage>>,
     cv: Condvar,
 }
@@ -600,9 +600,9 @@ impl LiveListener {
 
     /// Allow a shorter quiet period for a complete, known phrase. This still
     /// requests a final recognition result and never executes a partial.
-    pub fn hint_complete_phrase(&self, partial: &str) {
+    pub fn hint_complete_phrase(&self, partial: &str, silence: Duration) {
         if let Ok(mut hint) = self.inbox.complete_phrase.lock() {
-            *hint = Some(partial.to_owned());
+            *hint = Some((partial.to_owned(), silence.clamp(Duration::from_millis(320), SILENCE_ENDPOINT_DURATION)));
         }
     }
 
@@ -921,7 +921,9 @@ fn run_live_worker(
                 let known_phrase_done = sm.silence_elapsed >= Duration::from_millis(320)
                     && !sm.utterance_finalized
                     && sm.last_partial.as_ref().is_some_and(|partial| {
-                        inbox.complete_phrase.lock().is_ok_and(|hint| hint.as_ref() == Some(partial))
+                        inbox.complete_phrase.lock().is_ok_and(|hint| {
+                            hint.as_ref().is_some_and(|(text, quiet)| text == partial && sm.silence_elapsed >= *quiet)
+                        })
                     });
                 match if known_phrase_done { ChunkAction::EndUtterance } else { action } {
                     ChunkAction::Continue => {}

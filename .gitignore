@@ -12,3 +12,4 @@ helper/.build/
 *.wav
 *.aiff
 github-speech.json
+/app/ui/setup-icon.png

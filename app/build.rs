@@ -48,6 +48,7 @@ fn main() {
     render_svg(app_svg, Path::new("icons/128x128.png"), 128);
     render_svg(app_svg, Path::new("icons/128x128@2x.png"), 256);
     render_svg(app_svg, Path::new("icons/icon.png"), 512);
+    fs::copy("icons/128x128@2x.png", "ui/setup-icon.png").expect("copy setup icon");
 
     render_svg(Path::new("icons/tray.svg"), Path::new("icons/tray.png"), 44);
     render_svg(

@@ -54,6 +54,17 @@ pub fn normalize_dictation(text: &str) -> String {
     let body = command.trim_start();
     let body = strip_any(body, &["could you ", "can you ", "would you "]).unwrap_or(body);
     let body = strip_any(body, &["please, ", "please "]).unwrap_or(body);
+    // Dictation can insert a pause after the command verb. Only remove
+    // that comma in a site-first search, leaving query punctuation alone.
+    for site in GITHUB_VARIANTS.iter().copied().chain(["github"]) {
+        if let Some(rest) = body.strip_prefix(site) {
+            if let Some(query) = rest.strip_prefix(" search, ") {
+                let start = command.len() - body.len();
+                let end = command.len() - query.len();
+                return format!("{}GitHub search {}", &text[..start], &text[end..]);
+            }
+        }
+    }
     let mut result = text.to_owned();
     if let Some((target, len)) = site_in_command(body) {
         let start = command.len() - target.len();

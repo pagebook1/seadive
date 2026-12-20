@@ -1,7 +1,10 @@
+mod app_drag;
 pub mod agent_runner;
 pub mod commands;
 pub mod dictation;
 pub mod history;
+pub mod intent;
+pub mod memory;
 pub mod live_session;
 mod quick;
 pub mod settings;
@@ -137,6 +140,7 @@ pub fn run() {
                 MenuItem::with_id(app, "new_task", "New task (⌥Space)", true, None::<&str>)?;
             let history_item =
                 MenuItem::with_id(app, "history", "History", true, None::<&str>)?;
+            let setup_item = MenuItem::with_id(app, "setup", "Permissions & Setup…", true, None::<&str>)?;
             let settings_item =
                 MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
@@ -147,6 +151,7 @@ pub fn run() {
                 &[
                     &new_task_item,
                     &history_item,
+                    &setup_item,
                     &settings_item,
                     &sep,
                     &quit_item,
@@ -162,6 +167,7 @@ pub fn run() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "new_task" => state::show_window(app, "taskbar"),
                     "history" => state::show_window(app, "history"),
+                    "setup" => state::show_window(app, "onboarding"),
                     "settings" => state::show_window(app, "settings"),
                     "quit" => {
                         agent_runner::stop_task(app);
@@ -180,8 +186,12 @@ pub fn run() {
                 );
             }
 
+            if std::env::args_os().any(|arg| arg == "--taskbar") {
+                state::show_taskbar(handle, true);
+            }
+
             // Show onboarding automatically on first launch.
-            if !initial_settings.onboarding_completed {
+            if !initial_settings.onboarding_completed || std::env::args_os().any(|arg| arg == "--setup") {
                 state::show_window(handle, "onboarding");
             }
 
@@ -211,7 +221,12 @@ pub fn run() {
             commands::get_thumbnail,
             commands::delete_task,
             commands::clear_history,
+            app_drag::position_drag_icon,
             commands::get_onboarding_status,
+            commands::check_claude,
+            commands::setup_panel,
+            commands::reveal_seadive,
+            commands::installation_guide,
             commands::request_permission,
             commands::open_system_settings,
             commands::complete_onboarding,

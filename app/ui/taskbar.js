@@ -18,6 +18,8 @@
   const warningDismiss = document.getElementById("warning-dismiss");
   const statusPanel = document.getElementById("status-panel");
   const statusText = document.getElementById("status-text");
+  const readResult = document.getElementById("read-result");
+  readResult.addEventListener("click", () => invoke("open_window", { label: "history" }));
   const statusBadge = document.getElementById("status-badge");
   const shimmerTrack = document.getElementById("shimmer-track");
   const confirmSheet = document.getElementById("confirm-sheet");
@@ -175,6 +177,7 @@
   }
 
   function setStatus(label, badgeText, badgeClass) {
+    readResult.classList.add("hidden");
     if (label) {
       statusPanel.classList.remove("hidden");
       statusText.textContent = label;
@@ -301,7 +304,13 @@
       runBtn.title = label ? "One step · No screen capture or AI planning" : "Run task";
     });
   }
-  taskInput.addEventListener("input", previewAction);
+  taskInput.addEventListener("input", () => {
+    if (state === "idle" && !listening) {
+      setStatus(null);
+      syncTaskbarSize();
+    }
+    previewAction();
+  });
   runBtn.addEventListener("click", submitTask);
   warningDismiss.addEventListener("click", clearWarning);
   stopBtn.addEventListener("click", stopTask);
@@ -372,7 +381,8 @@
       listen("visibility", (ev) => {
         const visible = Boolean(ev.payload?.visible);
         if (!visible && state === "idle" && !listening) {
-          statusPanel.classList.add("hidden");
+          // Overlay visibility changes can arrive just after a terminal event.
+          // Keep the answer available until the next task or edit.
           warningNotice.classList.add("hidden");
           syncTaskbarSize();
         } else if (visible) {
@@ -507,6 +517,14 @@
               badgeClass: "badge-accent",
             });
             break;
+          case "clarifying":
+            planning = false;
+            applyState("running", {
+              label: String(msg.data || "Listening for your answer…"),
+              badgeText: "Listening",
+              badgeClass: "badge-warning",
+            });
+            break;
           case "asked":
             applyState("idle", {
               label: String(msg.data || "Needs your input"),
@@ -514,13 +532,19 @@
               badgeClass: "badge-warning",
             });
             break;
-          case "finished":
+          case "finished": {
+            const answer = msg.data?.summary || "Task complete";
+            const partial = /^\s*partial:/i.test(answer);
+            const long = answer.length > 120 || answer.includes("\n");
             applyState("idle", {
-              label: msg.data?.summary || "Task complete",
-              badgeText: "Done",
-              badgeClass: "badge-positive",
+              label: long ? Array.from(answer).slice(0, 95).join("").trimEnd() + "…" : answer,
+              badgeText: partial ? "Partial" : "Done",
+              badgeClass: partial ? "badge-warning" : "badge-positive",
             });
+            readResult.classList.toggle("hidden", !long);
+            syncTaskbarSize();
             break;
+          }
           case "failed":
             applyState("idle", {
               label: msg.data?.error || "Task failed",
