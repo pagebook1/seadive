@@ -13,15 +13,20 @@ use updraft_voice::{debug::start_live_from_feeder, LiveEvent};
 
 #[tokio::test]
 #[ignore = "requires a local 16 kHz mono PCM WAV and on-device macOS speech"]
-async fn replay_github_search() {
+async fn replay_direct_request() {
     let path = std::env::var("SEADIVE_WAV").unwrap();
-    let expected = std::env::var("SEADIVE_QUERY").unwrap();
-    assert!(
-        !expected.is_empty()
-            && expected
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
-    );
+    let expected = std::env::var("SEADIVE_QUERY").ok();
+    let target = if let Some(query) = &expected {
+        assert!(
+            !query.is_empty()
+                && query
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+        );
+        format!("https://github.com/search?q={query}")
+    } else {
+        std::env::var("SEADIVE_EXPECT_URL").unwrap()
+    };
     let vocab = Vocabulary::load(&updraft_app::settings::app_data_dir());
     let mut wav = hound::WavReader::open(path).unwrap();
     assert_eq!(
@@ -56,8 +61,8 @@ async fn replay_github_search() {
             match event {
                 LiveEvent::Partial(raw) => {
                     let (corrected, known) = vocab.recognize(&raw);
-                    if known {
-                        listener.hint_complete_phrase(&raw);
+                    if let Some(quiet) = updraft_app::dictation::endpoint_hint(&corrected, known) {
+                        listener.hint_complete_phrase(&raw, quiet);
                     }
                     session.on_partial(&corrected, now);
                 }
@@ -83,9 +88,9 @@ async fn replay_github_search() {
     let Some(Command::Url { url }) = command else {
         panic!("no direct link")
     };
-    assert_eq!(url, format!("https://github.com/search?q={expected}"));
+    assert_eq!(url, target);
     let routed = start.elapsed();
-    if std::env::var("SEADIVE_OPEN").as_deref() == Ok("1") {
+    if expected.is_some() && std::env::var("SEADIVE_OPEN").as_deref() == Ok("1") {
         updraft_os::launch_link(&url).await.unwrap();
     }
     eprintln!(

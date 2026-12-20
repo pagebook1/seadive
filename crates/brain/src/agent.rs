@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::anyhow;
 use async_trait::async_trait;
@@ -14,6 +14,11 @@ use crate::{AgentConfig, AgentEvent, Executor, Frame, Gate, Screen, StepStatus};
 // Give the overlay a few frames. Pointer movement adds another ~120 ms before a click.
 const PRE_STEP_DELAY: Duration = Duration::from_millis(60);
 const POST_ACTION_SETTLE_MAX: Duration = Duration::from_millis(2500);
+// Match the default Screen::settle redraw window for an explicit wait.
+const REDRAW_WINDOW_MS: u64 = 350;
+const MAX_BATCH_COMMANDS: u32 = 8;
+const REFRESH_REMINDER: &str =
+    "The batch stopped for a fresh view. Only the commands in Previous steps ran. Continue from the current screen.";
 const MAX_HISTORY_ENTRIES: usize = 30;
 const MAX_HISTORY_ENTRY_CHARS: usize = 200;
 const EMPTY_TURN_REMINDER: &str = "Reminder: reply ONLY with valid Seadive commands (one per line), or end with `done \"summary\"` or `ask \"question\"`.";
@@ -163,6 +168,7 @@ impl Agent {
         let mut recent_said = String::new();
         let mut empty_retries: u8 = 0;
         let mut reminder: Option<String> = None;
+        let mut needs_settle = false;
 
         for turn in 1..=self.cfg.max_turns {
             if stop.is_cancelled() {
@@ -174,7 +180,7 @@ impl Agent {
 
             // Let the UI redraw after the last turn's actions; otherwise the screenshot can
             // show a half-updated app and the model redoes work that already succeeded.
-            if turn > 1 {
+            if std::mem::take(&mut needs_settle) {
                 enum SettleOutcome {
                     Stopped,
                     Revised(String),
@@ -253,8 +259,10 @@ impl Agent {
             });
 
             let mut commands_in_turn: u32 = 0;
+            let mut last_action: Option<Instant> = None;
+            let mut launched = false;
             let mut interrupted_by_update = false;
-            let mut stopped_turn_on_error = false;
+            let mut refresh_requested = false;
 
             'turn_lines: loop {
                 let next_line = tokio::select! {
@@ -287,9 +295,32 @@ impl Agent {
                 }
 
                 for cmd in parsed_cmds {
+                    // A launch changes the foreground target asynchronously. Never send
+                    // input or reuse element IDs from the old frame, even after a wait.
+                    let needs_target = !matches!(
+                        cmd,
+                        Command::Open { .. }
+                            | Command::Url { .. }
+                            | Command::Wait { .. }
+                            | Command::Say { .. }
+                            | Command::Done { .. }
+                            | Command::Ask { .. }
+                    );
+                    if (launched && needs_target)
+                        || (commands_in_turn >= MAX_BATCH_COMMANDS
+                            && !matches!(cmd, Command::Done { .. } | Command::Ask { .. }))
+                    {
+                        reminder = Some(REFRESH_REMINDER.into());
+                        turn_interrupt.cancel();
+                        drop(line_rx);
+                        refresh_requested = true;
+                        break 'turn_lines;
+                    }
                     commands_in_turn += 1;
 
-                    match assess(&cmd, &recent_said) {
+                    let risk = assess(&cmd, &recent_said);
+                    let requires_confirmation = matches!(risk, Risk::Confirm(_));
+                    match risk {
                         Risk::Blocked(reason) => {
                             step_n += 1;
                             let _ = events.send(AgentEvent::Step {
@@ -304,7 +335,7 @@ impl Agent {
                             reminder = Some(STEP_FAILED_REMINDER.to_string());
                             turn_interrupt.cancel();
                             drop(line_rx);
-                            stopped_turn_on_error = true;
+                            refresh_requested = true;
                             break 'turn_lines;
                         }
                         Risk::Confirm(reason) => {
@@ -409,6 +440,11 @@ impl Agent {
                                     break 'turn_lines;
                                 }
                                 WaitOutcome::Done => {
+                                    // A completed settle already covered preceding actions.
+                                    // A tiny pause still needs the normal redraw window.
+                                    if ms >= REDRAW_WINDOW_MS {
+                                        needs_settle = false;
+                                    }
                                     let _ = events.send(AgentEvent::Step {
                                         n: step_n,
                                         cmd: Command::Wait { ms },
@@ -436,13 +472,21 @@ impl Agent {
                                 cmd: action_cmd.clone(),
                                 status: StepStatus::About,
                             });
-                            if sleep_cancellable(self.pre_step_delay, &stop).await {
+                            let delay = action_delay(
+                                &action_cmd,
+                                requires_confirmation,
+                                last_action.map(|at| at.elapsed()),
+                                self.pre_step_delay,
+                            );
+                            if !delay.is_zero() && sleep_cancellable(delay, &stop).await {
                                 turn_stop.cancel();
                                 let _ = turn_handle.await;
                                 let _ = events.send(AgentEvent::Stopped);
                                 return Ok(String::new());
                             }
 
+                            // A failed action may still have changed the screen.
+                            needs_settle = true;
                             let exec_res = tokio::select! {
                                 biased;
                                 _ = stop.cancelled() => {
@@ -456,6 +500,11 @@ impl Agent {
 
                             match exec_res {
                                 Ok(()) => {
+                                    last_action = Some(Instant::now());
+                                    launched |= matches!(
+                                        action_cmd,
+                                        Command::Open { .. } | Command::Url { .. }
+                                    );
                                     let _ = events.send(AgentEvent::Step {
                                         n: step_n,
                                         cmd: action_cmd.clone(),
@@ -483,7 +532,7 @@ impl Agent {
                                     reminder = Some(STEP_FAILED_REMINDER.to_string());
                                     turn_interrupt.cancel();
                                     drop(line_rx);
-                                    stopped_turn_on_error = true;
+                                    refresh_requested = true;
                                     break 'turn_lines;
                                 }
                             }
@@ -492,7 +541,7 @@ impl Agent {
                 }
             }
 
-            if interrupted_by_update || stopped_turn_on_error {
+            if interrupted_by_update || refresh_requested {
                 let mut turn_handle = turn_handle;
                 tokio::select! {
                     biased;
@@ -625,6 +674,31 @@ fn push_history(history: &mut VecDeque<String>, entry: String) {
     history.push_back(truncate(&entry, MAX_HISTORY_ENTRY_CHARS));
 }
 
+// Only pointer commands animate the overlay. Preserve the focus handoff after
+// confirmation and the gap between inputs, crediting time spent streaming.
+fn action_delay(
+    cmd: &Command,
+    confirmed: bool,
+    since_action: Option<Duration>,
+    delay: Duration,
+) -> Duration {
+    if confirmed
+        || matches!(
+            cmd,
+            Command::Move { .. }
+                | Command::Click { .. }
+                | Command::Double { .. }
+                | Command::Right { .. }
+                | Command::Drag { .. }
+                | Command::Scroll { .. }
+        )
+    {
+        delay
+    } else {
+        delay.saturating_sub(since_action.unwrap_or(delay))
+    }
+}
+
 /// Sleeps for `dur`, returning `true` if `stop` was cancelled before the sleep finished.
 async fn sleep_cancellable(dur: Duration, stop: &CancellationToken) -> bool {
     tokio::select! {
@@ -676,6 +750,10 @@ fn truncate(s: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/planner.rs"
+    ));
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
     use tokio::sync::mpsc;
@@ -1213,7 +1291,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn settle_called_between_turns_and_for_wait_command() {
+    async fn settle_called_after_actions_without_doubling_a_wait() {
         struct RecordingScreen {
             settles: Mutex<Vec<Duration>>,
         }
@@ -1241,7 +1319,9 @@ mod tests {
         let exec = Arc::new(FakeExecutor::new());
         let gate = Arc::new(FakeGate::new(true));
         let runner = Arc::new(FakeTurnRunner::new(vec![
-            FakeTurn::Lines(vec!["wait 1200".into()]),
+            FakeTurn::Lines(vec!["say \"Looking\"".into()]),
+            FakeTurn::Lines(vec!["key tab".into(), "wait 1200".into()]),
+            FakeTurn::Lines(vec!["key escape".into()]),
             FakeTurn::Lines(vec!["done \"Settled\"".into()]),
         ]));
 
@@ -1280,7 +1360,7 @@ mod tests {
         let exec = Arc::new(FakeExecutor::new());
         let gate = Arc::new(FakeGate::new(true));
         let runner = Arc::new(FakeTurnRunner::new(vec![
-            FakeTurn::Lines(vec!["say \"step 1\"".into()]),
+            FakeTurn::Lines(vec!["key tab".into()]),
             FakeTurn::Lines(vec!["done \"Revised during settle\"".into()]),
         ]));
 

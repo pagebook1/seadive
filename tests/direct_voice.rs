@@ -120,3 +120,86 @@ fn punctuation_after_search_does_not_start_a_partial_task() {
         "Search Google for get hub search, Ocean"
     );
 }
+
+#[test]
+fn spoken_repairs_preserve_content_and_respect_the_last_complete_request() {
+    let voice = updraft_app::dictation::Vocabulary::default();
+    for (raw, expected) in [
+        ("Hey Seadive, open G mail", "open Gmail"),
+        ("Search Duck Duck Go for C++", "Search DuckDuckGo for C++"),
+        (
+            "Open Notes, no, I mean launch Calculator",
+            "launch Calculator",
+        ),
+        ("Open Notes and type get tub", "Open Notes and type get tub"),
+        ("Search Google for get tub", "Search Google for get tub"),
+        (
+            "Type hello, actually open Safari",
+            "Type hello, actually open Safari",
+        ),
+        ("open get tub.example.org", "open get tub.example.org"),
+    ] {
+        assert_eq!(voice.correct(raw), expected, "{raw}");
+    }
+}
+
+#[test]
+fn one_launch_preserves_the_requested_browser_and_search() {
+    use updraft_app::intent::plan;
+    use updraft_protocol::Command;
+    for (task, browser) in [
+        (
+            "Open Chrome and go to YouTube and search for jazz",
+            "Google Chrome",
+        ),
+        ("Search YouTube for jazz in Safari", "Safari"),
+        ("Use Firefox to search YouTube for jazz", "Firefox"),
+        (
+            "In Microsoft Edge, search YouTube for jazz",
+            "Microsoft Edge",
+        ),
+    ] {
+        let direct = plan(task).unwrap_or_else(|| panic!("{task}"));
+        assert_eq!(direct.browser, Some(browser));
+        assert_eq!(
+            direct.command,
+            Command::Url {
+                url: "https://www.youtube.com/results?search_query=jazz".into()
+            }
+        );
+    }
+    for task in [
+        "Open Chrome and open Calculator",
+        "Open Safari and search YouTube for jazz then click the first result",
+        "Use Chrome to open https://user:secret@example.com",
+        "Use Chrome to search YouTube for jazz in Firefox",
+    ] {
+        assert!(plan(task).is_none(), "{task}");
+    }
+}
+
+#[test]
+fn only_complete_searches_get_a_shorter_pause() {
+    use updraft_app::dictation::endpoint_hint;
+    for task in [
+        "go to YouTube",
+        "open Chrome and go to YouTube",
+        "search for flights to",
+        "look up my notes",
+        "find cats on YouTube",
+        "https://example.org/?q=one%20two",
+    ] {
+        assert_eq!(endpoint_hint(task, false), None, "{task}");
+    }
+    for task in [
+        "search Google Maps for Central Park",
+        "In Safari, search YouTube for ocean waves",
+        "look up solar eclipse on Wikipedia",
+    ] {
+        assert_eq!(
+            endpoint_hint(task, false),
+            Some(Duration::from_millis(500)),
+            "{task}"
+        );
+    }
+}

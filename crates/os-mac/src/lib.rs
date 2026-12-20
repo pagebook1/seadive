@@ -9,7 +9,7 @@ pub mod stopkey;
 /// posted by [`MacExecutor`], so [`stopkey::watch`] ignores Updraft's own input.
 pub(crate) const UPDRAFT_EVENT_TAG: i64 = 0x5550_4452_4146_5401;
 
-pub use executor::{launch_app, launch_url, launch_link, prepare_launches, MacExecutor};
+pub use executor::{launch_app, launch_url, launch_link, launch_link_in, prepare_launches, MacExecutor};
 pub use keys::{parse_key_combo, KeyCombo};
 pub use live::{LiveScreen, LiveSensors};
 pub use screen::{downscale_dimensions, map_px_to_pt, DisplayBounds, MacScreen, MAX_LONG_EDGE};

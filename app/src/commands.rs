@@ -84,14 +84,8 @@ pub async fn save_settings(
 
 #[tauri::command]
 pub fn quick_label(task: String) -> Option<&'static str> {
-    match agent_runner::quick_command(&task)? {
-        updraft_protocol::Command::Url { url }
-            if url.contains('?') && !task.contains(url.trim_start_matches("https://")) =>
-        {
-            Some("Search")
-        }
-        _ => Some("Open"),
-    }
+    let plan = crate::intent::plan(&task)?;
+    Some(if plan.search_terms(&task).is_some() { "Search" } else { "Open" })
 }
 
 #[tauri::command]

@@ -57,21 +57,21 @@ pub struct LiveSession {
 
 fn wait_for_final(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    let request = ["could you ", "can you ", "would you ", "please, ", "please "]
+    let body = ["hey seadive, ", "hey seadive ", "seadive, ", "um, ", "uh, ", "okay, "]
         .iter()
-        .find_map(|prefix| lower.strip_prefix(prefix))
-        .unwrap_or(&lower);
-    let request = request.strip_prefix("please ").unwrap_or(request);
+        .find_map(|prefix| lower.strip_prefix(prefix)).unwrap_or(&lower);
+    let request = crate::quick::request(body);
     [
         "open ", "go to ", "launch ", "search ", "look up ", "find ",
-        "visit ", "navigate to ", "start ", "take me to ",
+        "visit ", "navigate to ", "start ", "take me to ", "head to ", "pull up ",
+        "bring up ", "look for ", "switch to ", "opening ", "using ", "use ",
     ]
         .iter()
         .any(|prefix| request.starts_with(prefix))
         || request.split_whitespace().any(|word| {
             word.trim_matches(|ch: char| ch.is_ascii_punctuation()) == "search"
         })
-        || crate::quick::resolve(text).is_some()
+        || crate::intent::plan(text).is_some()
 }
 
 fn normalize(text: &str) -> String {

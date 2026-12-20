@@ -213,3 +213,141 @@ fn unsafe_targets_and_obvious_secrets_fall_through() {
         assert_eq!(resolve(input), None, "{input}");
     }
 }
+
+#[test]
+fn conversational_search_preserves_the_query_and_destination() {
+    for input in [
+        "Please, could you go to YouTube and look up Cats & Dogs?",
+        "Would you mind opening YouTube and looking up Cats & Dogs?",
+        "Can you pull up YouTube, then find Cats & Dogs for me?",
+        "Open up YouTube and look for Cats & Dogs",
+        "Head to YouTube and search for Cats & Dogs",
+        "Go to YouTube to search for Cats & Dogs",
+        "On YouTube, find Cats & Dogs.",
+        "Find Cats & Dogs on YouTube",
+        "Can you just find me Cats & Dogs on YouTube?",
+        "Look up Cats & Dogs in YouTube",
+        "Go to YouTube and find me Cats & Dogs",
+        "Launch my browser and find Cats & Dogs on YouTube",
+        "Open the browser, then visit YouTube and look up Cats & Dogs",
+    ] {
+        url(
+            input,
+            "https://www.youtube.com/results?search_query=Cats%20%26%20Dogs",
+        );
+    }
+    url(
+        "Go to GitHub and look up Ocean_v2",
+        "https://github.com/search?q=Ocean_v2",
+    );
+    url(
+        "Open my default browser and navigate to https://example.org/Hello!",
+        "https://example.org/Hello!",
+    );
+}
+
+#[test]
+fn direct_destinations_and_site_specific_searches() {
+    for (input, expected) in [
+        (
+            "Take me to my Gmail inbox",
+            "https://mail.google.com/mail/#inbox",
+        ),
+        ("Open Google Calendar", "https://calendar.google.com"),
+        ("Pull up Google Docs", "https://docs.google.com"),
+        (
+            "Go to GitHub notifications",
+            "https://github.com/notifications",
+        ),
+        (
+            "Open YouTube subscriptions",
+            "https://www.youtube.com/feed/subscriptions",
+        ),
+        (
+            "Search Google Maps for cafés",
+            "https://www.google.com/maps/search/?api=1&query=caf%C3%A9s",
+        ),
+        (
+            "Find Central Park on Google Maps",
+            "https://www.google.com/maps/search/?api=1&query=Central%20Park",
+        ),
+        (
+            "Look up Rust on DuckDuckGo",
+            "https://duckduckgo.com/?q=Rust",
+        ),
+        (
+            "Visit Bing and find C++",
+            "https://www.bing.com/search?q=C%2B%2B",
+        ),
+        (
+            "Search PyPI for pyTest",
+            "https://pypi.org/search/?q=pyTest",
+        ),
+        (
+            "Go to MDN and look up CSS Grid",
+            "https://developer.mozilla.org/en-US/search?q=CSS%20Grid",
+        ),
+    ] {
+        url(input, expected);
+    }
+}
+
+#[test]
+fn common_app_aliases_and_focus_requests() {
+    for (input, name) in [
+        (
+            "Could you bring up the Calculator app for me?",
+            "Calculator",
+        ),
+        ("Please switch to VS Code", "Visual Studio Code"),
+        ("Launch Apple Music", "Music"),
+        ("Open up System Preferences", "System Settings"),
+        ("Would you mind opening Voice Memos?", "Voice Memos"),
+        ("Open Numbers", "Numbers"),
+        ("Start up Keynote", "Keynote"),
+        ("Open Edge", "Microsoft Edge"),
+    ] {
+        assert_eq!(resolve(input), Some(Quick::App(name.into())), "{input}");
+    }
+}
+
+#[test]
+fn private_context_extra_steps_and_explicit_browser_do_not_become_searches() {
+    for input in [
+        "Go to YouTube and find my playlist",
+        "Look up my calendar",
+        "Search for a receipt in Mail",
+        "Search for a receipt in my inbox",
+        "Search for a receipt in Gmail",
+        "Search Google Drive for quarterly projections",
+        "Search Google Drive",
+        "Search on Google Maps",
+        "Search Google Chrome for cats",
+        "Open YouTube and find cats & play",
+        "Search Google Docs for the contract",
+        "Look up the selected text",
+        "Look up the contents of the clipboard",
+        "Find my private notes on GitHub",
+        "Look up the current page",
+        "Look up this file",
+        "Go to GitHub and find it",
+        "Open YouTube and look up cats then play the first one",
+        "Go to GitHub and look up Rust before opening Notes",
+        "On YouTube, find Rust & click the first result",
+        "Search YouTube for cats in Chrome",
+        "Search YouTube for cats using Safari",
+        "Open Firefox and visit YouTube",
+        "Launch Chrome and search for Rust",
+        "Open my browser and start Notes",
+        "Open my browser and go to github.com then send a message",
+        "Go to unknown.org and look up cats",
+        "Open mybank.example and find payment history",
+        "Switch to mystery app",
+        "Would you mind opening Notes and adding a reminder?",
+        "Find Rust on YouTube and Reddit",
+        "Go to YouTube and look up",
+        "Please go to GitHub and find",
+    ] {
+        assert_eq!(resolve(input), None, "{input}");
+    }
+}

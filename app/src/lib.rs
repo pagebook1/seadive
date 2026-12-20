@@ -2,6 +2,7 @@ pub mod agent_runner;
 pub mod commands;
 pub mod dictation;
 pub mod history;
+pub mod intent;
 pub mod live_session;
 mod quick;
 pub mod settings;

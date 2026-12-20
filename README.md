@@ -10,6 +10,9 @@ Seadive is an independent, open-source alternative to Skydive for macOS. Type a 
 | --- | --- |
 | `Go to GitHub and search for ocean_v2` | Opens GitHub search results in your default browser |
 | `Open GitHub rust-lang/rust` | Opens the repository directly |
+| `Open Chrome and go to YouTube and search for ocean waves` | Opens one results URL in Chrome |
+| `Search Google Maps for Central Park` | Opens a map search |
+| `Open Gmail drafts` | Opens the drafts view |
 | `Launch Calculator` | Opens the app through macOS |
 | `Look up tide times in Santa Cruz` | Opens a Google search |
 
@@ -43,6 +46,8 @@ For a local speech test, supply a 16 kHz mono 16-bit PCM WAV of a GitHub search.
 ```sh
 SEADIVE_WAV=/path/to/test.wav SEADIVE_QUERY=ocean_v2 cargo test --locked -p updraft-app --test speech_replay -- --ignored --nocapture
 ```
+
+To check another site, use `SEADIVE_EXPECT_URL` instead of `SEADIVE_QUERY`. The test compares the generated URL without launching a browser. For example, use `https://www.youtube.com/results?search_query=ocean%20waves` for “Go to YouTube and look up ocean waves”.
 
 ## Community
 

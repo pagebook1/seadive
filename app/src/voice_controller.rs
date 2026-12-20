@@ -713,8 +713,10 @@ async fn drive_live(
                 None => break,
                 Some(LiveEvent::Partial(text)) => {
                     let (corrected, known) = app.state::<AppState>().vocabulary.recognize(&text);
-                    if known && !task_running(&app) {
-                        listener.hint_complete_phrase(&text);
+                    if !task_running(&app) {
+                        if let Some(quiet) = crate::dictation::endpoint_hint(&corrected, known) {
+                            listener.hint_complete_phrase(&text, quiet);
+                        }
                     }
                     session.on_partial(&corrected, Instant::now());
                     let _ = app.emit(

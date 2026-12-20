@@ -65,7 +65,7 @@ pub struct AgentConfig { pub model: String, pub max_turns: u32 }   // model defa
 pub enum StepStatus { About, Done, Skipped(String), Failed(String) }
 pub enum AgentEvent {
     Started { task: String }, Thinking { turn: u32 },
-    Step { n: u32, cmd: Command, status: StepStatus },   // About is sent ~60 ms before acting so the UI can animate the cursor
+    Step { n: u32, cmd: Command, status: StepStatus },   // Pointer actions reserve 60 ms for animation
     Said(String), Revised(String), Asked(String), Finished { summary: String }, Failed { error: String }, Stopped,
 }
 pub struct Agent;
@@ -82,7 +82,7 @@ pub mod claude {
 }
 ```
 
-Persistent session per task: one `claude -p` process is pre-warmed before the first screenshot and reused across all turns (killed on task end, stop, or drop). Each turn captures a frame, writes one stream-json user message (task or live revision + short step history + base64 JPEG image block) to stdin, and reads assistant lines until that turn's `result` event → parse each complete line as it streams → `assess` → `Gate` for `Confirm`, skip `Blocked` → emit `About`, wait 60 ms, execute → next turn. If a live update arrives on `updates`, the currently executing command finishes, remaining commands in the turn are dropped, `AgentEvent::Revised` is emitted, and the next turn starts immediately with a fresh screenshot and `"The user just said: \"<update>\". Revise: continue, change course, or stop, as they want."`. Ends on `done`, `ask`, stop token, max turns, or a CLI error.
+Persistent session per task: one `claude -p` process is pre-warmed before the first screenshot and reused across all turns (killed on task end, stop, or drop). Each turn captures a frame, writes one stream-json user message (task or live revision + short step history + base64 JPEG image block) to stdin, and reads assistant lines until that turn's `result` event → parse each complete line as it streams → `assess` → `Gate` for `Confirm`, skip `Blocked` → emit `About`, wait only for the remaining input gap or cursor animation, execute → next turn. If a live update arrives on `updates`, the currently executing command finishes, remaining commands in the turn are dropped, `AgentEvent::Revised` is emitted, and the next turn starts immediately with a fresh screenshot and `"The user just said: \"<update>\". Revise: continue, change course, or stop, as they want."`. Ends on `done`, `ask`, stop token, max turns, or a CLI error.
 
 Claude CLI invocation (locked down, plan billing):
 `claude -p --input-format stream-json --output-format stream-json --verbose --model <model> --system-prompt <SYSTEM_PROMPT> --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence --setting-sources project`
@@ -108,7 +108,11 @@ Claude CLI invocation (locked down, plan billing):
 
 Every task acts (there is no preview mode). Default model Haiku 5.5 for speed.
 
-Before starting the planner, the app checks typed and spoken tasks against `app/src/quick.rs`. A recognized single app launch, HTTPS destination or search that passes the protocol risk check goes straight to macOS Launch Services. History records one step under Direct. Success means macOS accepted the launch. Seadive does not inspect the resulting page. Other tasks follow the normal agent loop.
+Before starting the planner, the app uses `app/src/intent.rs` to preserve an explicitly requested browser and `app/src/quick.rs` to parse the entire remaining instruction. A search that needs private context, another action or an unknown destination falls back to the planner. A recognized single app launch, HTTPS destination or search that passes the protocol risk check goes straight to macOS Launch Services. History records one step under Direct. Success means macOS accepted the launch. Seadive does not inspect the resulting page. Other tasks follow the normal agent loop.
+
+The planner receives the screenshot while a background worker saves its thumbnail. A turn is limited to eight commands. After launching an app or link, the agent captures a new frame before sending input. Explicit waits count toward settling. A change of focus or a live revision can invalidate a predicted sequence.
+
+Voice recognition waits for a final transcript on navigation and searches. The default quiet period is 800 ms. A complete multiword search can shorten it to 500 ms, or 320 ms for an exact local alias. Changing the partial invalidates the previous hint.
 
 Windows (all from `app/ui/*.html`, styles only from the theme):
 1. **Tray** (menu bar icon): New task (⌥Space), History, Settings, Quit. Icon changes while a task runs.

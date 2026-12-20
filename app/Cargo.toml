@@ -58,3 +58,7 @@ path = "../tests/direct_voice.rs"
 [[test]]
 name = "speech_replay"
 path = "../tests/speech_replay.rs"
+
+[[test]]
+name = "routing"
+path = "../tests/routing.rs"

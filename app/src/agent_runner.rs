@@ -181,6 +181,8 @@ struct AgentWarningPayload {
     message: String,
 }
 
+type Thumbnail = Arc<Mutex<Option<tokio::sync::watch::Receiver<Option<String>>>>>;
+
 struct CapturingScreen {
     inner: MacScreen,
     app: AppHandle,
@@ -189,7 +191,7 @@ struct CapturingScreen {
     turn_counter: AtomicU32,
     warned_blind: AtomicBool,
     latest_frame_size: Arc<Mutex<(u32, u32)>>,
-    latest_thumb: Arc<Mutex<Option<String>>>,
+    latest_thumb: Thumbnail,
 }
 
 #[async_trait]
@@ -224,15 +226,15 @@ impl Screen for CapturingScreen {
         let history = self.history.clone();
         let task_id = self.task_id;
         let image = frame.image.clone();
-        let thumb_result =
-            tokio::task::spawn_blocking(move || history.save_thumbnail(task_id, turn, &image))
-                .await;
-
-        if let Ok(Ok(filename)) = thumb_result {
-            if let Ok(mut slot) = self.latest_thumb.lock() {
-                *slot = Some(filename);
-            }
+        // Let the planner consume the screenshot while history encodes its thumbnail.
+        // Each frame gets its own receiver so late work cannot overwrite a newer turn.
+        let (tx, rx) = tokio::sync::watch::channel(None);
+        if let Ok(mut slot) = self.latest_thumb.lock() {
+            *slot = Some(rx);
         }
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(history.save_thumbnail(task_id, turn, &image).ok());
+        });
 
         Ok(frame)
     }
@@ -408,17 +410,7 @@ pub fn validate_task_text(task: &str) -> Result<String, String> {
 }
 
 pub fn quick_command(task: &str) -> Option<Command> {
-    use crate::quick::{resolve, Quick};
-    let task = validate_task_text(task).ok()?;
-    let cmd = match resolve(&task)? {
-        Quick::Url(url) => Command::Url { url },
-        Quick::App(app) => Command::Open { app },
-    };
-    matches!(
-        updraft_protocol::assess(&cmd, &task),
-        updraft_protocol::Risk::Safe
-    )
-    .then_some(cmd)
+    crate::intent::plan(task).map(|plan| plan.command)
 }
 
 async fn run_quick(
@@ -426,9 +418,10 @@ async fn run_quick(
     history: HistoryStore,
     task_id: i64,
     task: String,
-    cmd: Command,
+    plan: crate::intent::DirectPlan,
     stop: CancellationToken,
 ) {
+    let crate::intent::DirectPlan { command: cmd, browser } = plan;
     let _ = app.emit("agent", &AgentEvent::Started { task });
     let step = |status| {
         let _ = app.emit(
@@ -443,7 +436,7 @@ async fn run_quick(
     step(StepStatus::About);
     let result = match &cmd {
         _ if stop.is_cancelled() => None,
-        Command::Url { url } => Some(updraft_os::launch_link(url).await),
+        Command::Url { url } => Some(updraft_os::launch_link_in(url, browser).await),
         Command::Open { app } => {
             let name = app.clone();
             tokio::task::spawn_blocking(move || {
@@ -460,7 +453,7 @@ async fn run_quick(
             step(StepStatus::Done);
             let summary = match &cmd {
                 Command::Open { app } => format!("Opened {app}"),
-                _ => "Sent the link to your browser".to_owned(),
+                _ => format!("Sent the link to {}", browser.unwrap_or("your browser")),
             };
             (
                 "finished",
@@ -482,7 +475,10 @@ async fn run_quick(
         if let Err(err) = history.finish_direct(
             task_id,
             command_kind(&cmd),
-            &describe_command(&cmd),
+            &match browser {
+                Some(name) => format!("{} in {name}", describe_command(&cmd)),
+                None => describe_command(&cmd),
+            },
             status,
             &message,
         ) {
@@ -498,7 +494,7 @@ async fn run_quick(
 pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
     let trimmed = validate_task_text(&task)?;
 
-    let quick = quick_command(&trimmed);
+    let quick = crate::intent::plan(&trimmed);
     let (updates_tx, updates_rx) = mpsc::unbounded_channel::<String>();
     let (settings, history, stop_token) = {
         let state = app.state::<AppState>();
@@ -591,7 +587,7 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
         display_size.0.round() as u32,
         display_size.1.round() as u32,
     )));
-    let latest_thumb: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let latest_thumb: Thumbnail = Arc::new(Mutex::new(None));
     let stop_reason: Arc<Mutex<Option<StopReason>>> = Arc::new(Mutex::new(None));
 
     let cfg = AgentConfig {
@@ -625,7 +621,12 @@ pub async fn start_task(app: &AppHandle, task: String) -> Result<(), String> {
                         }
                     }
                     StepStatus::Done | StepStatus::Skipped(_) | StepStatus::Failed(_) => {
-                        let thumb = thumb_events.lock().ok().and_then(|g| g.clone());
+                        let pending = thumb_events.lock().ok().and_then(|g| g.clone());
+                        let thumb = if let Some(mut rx) = pending {
+                            let _ = rx.changed().await;
+                            let path = rx.borrow().clone();
+                            path
+                        } else { None };
                         let kind = command_kind(cmd).to_string();
                         let (detail, status_str) = match status {
                             StepStatus::Done => (describe_command(cmd), "done"),

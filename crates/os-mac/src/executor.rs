@@ -593,6 +593,11 @@ pub fn launch_url(url: &str) -> Result<()> {
 /// Submit one link asynchronously. The callback confirms Launch Services accepted it.
 /// Never retry on timeout: a second launch could open a duplicate browser tab.
 pub async fn launch_link(url: &str) -> Result<()> {
+    launch_link_in(url, None).await
+}
+
+/// A named browser is part of the user's request. Never silently switch browsers.
+pub async fn launch_link_in(url: &str, browser: Option<&str>) -> Result<()> {
     use objc2_app_kit::{NSRunningApplication, NSWorkspaceOpenConfiguration};
     use objc2_foundation::NSError;
 
@@ -606,11 +611,19 @@ pub async fn launch_link(url: &str) -> Result<()> {
         let completion = block2::RcBlock::new(move |app: *mut NSRunningApplication, error: *mut NSError| {
             let _ = tx.try_send(error.is_null() && !app.is_null());
         });
-        NSWorkspace::sharedWorkspace().openURL_configuration_completionHandler(
-            &target,
-            &NSWorkspaceOpenConfiguration::configuration(),
-            Some(&completion),
-        );
+        let workspace = NSWorkspace::sharedWorkspace();
+        let config = NSWorkspaceOpenConfiguration::configuration();
+        if let Some(browser) = browser {
+            let id = bundle_id(browser).context("Unrecognized browser")?;
+            let app = workspace.URLForApplicationWithBundleIdentifier(&NSString::from_str(id))
+                .with_context(|| format!("{browser} is not installed"))?;
+            workspace.openURLs_withApplicationAtURL_configuration_completionHandler(
+                &objc2_foundation::NSArray::from_retained_slice(&[target]),
+                &app, &config, Some(&completion),
+            );
+        } else {
+            workspace.openURL_configuration_completionHandler(&target, &config, Some(&completion));
+        }
         Ok(())
     })?;
     match tokio::time::timeout(Duration::from_secs(10), rx.recv()).await {
@@ -644,6 +657,8 @@ fn bundle_id(app: &str) -> Option<&'static str> {
         "Xcode" => "com.apple.dt.Xcode",
         "Google Chrome" => "com.google.Chrome",
         "Firefox" => "org.mozilla.firefox",
+        "Arc" => "company.thebrowser.Browser",
+        "Brave Browser" => "com.brave.Browser",
         "Microsoft Edge" => "com.microsoft.edgemac",
         "Visual Studio Code" => "com.microsoft.VSCode",
         "Slack" => "com.tinyspeck.slackmacgap",
