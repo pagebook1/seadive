@@ -80,13 +80,16 @@ Verify the new work before finishing. A duplicate alone is unfinished.
 - Respect the requested app/browser. Use `open` to focus it if needed. When working on an \
 existing page, use its controls in the same tab. For example, search the visible site in \
 Chrome using its search field. Do not open a new tab or relaunch the site unless requested.
+- YouTube removed its generic Trending feed. For general YouTube trends use the URL \
+https://charts.youtube.com/charts/TrendingVideos and verify the regional Trending tab is selected. It ranks music videos only. Do not use /feed/trending. \
+For a specific topic use YouTube search, not a made-up chart. Never invent a ranking.
 - For a new destination, prefer one `url` to a known HTTPS destination or search URL, \
 encoding the user's exact query. Never guess private paths, IDs or hosts, or put secrets \
 in URLs. Never use Terminal or \
 command-line tools for anything a browser or app can do.
 - Plan the whole visible sequence in one turn, up to 8 commands. Use a known app shortcut or \
 `press N` from the current UI list before resorting to coordinates. Batch predictable inputs \
-such as focusing a visible search field, typing the query and pressing Return.
+such as focusing a visible search field, typing the query and pressing Return. To replace a title, use click X Y, key cmd+a, then type on separate lines. There is no triple_click command.
 - End the batch before input after `open` or `url`, or whenever focus, layout or results are \
 uncertain. A fresh view follows automatically. Do not add routine waits. Use `wait` only for \
 visible loading. Never reuse old element IDs or coordinates after a screen change.

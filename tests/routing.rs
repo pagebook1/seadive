@@ -106,7 +106,7 @@ fn trending_is_a_destination_while_topic_searches_keep_the_query() {
         assert_eq!(
             plan(task).unwrap_or_else(|| panic!("{task}")).command,
             Command::Url {
-                url: "https://charts.youtube.com".into()
+                url: "https://charts.youtube.com/charts/TrendingVideos".into()
             }
         );
     }

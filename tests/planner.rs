@@ -174,3 +174,61 @@ async fn advice_cannot_finish_an_edit_after_retry() {
         .is_err());
     assert_eq!(runner.seen().len(), 2);
 }
+
+#[tokio::test]
+async fn verify_trending_and_stop_keys_after_an_unsupported_click() {
+    for (task, first, expected) in [
+        (
+            "Look for the trending videos on YouTube and check the chart",
+            vec![
+                r#"url "https://www.youtube.com/feed/trending""#,
+                "wait 5000",
+                r#"done "too early""#,
+            ],
+            vec![Command::Url {
+                url: TRENDING.into(),
+            }],
+        ),
+        (
+            "Edit the fourth poster",
+            vec!["triple_click 340 186", "key cmd+a", r#"type "wrong field""#],
+            vec![],
+        ),
+    ] {
+        let runner = Arc::new(FakeTurnRunner::new(vec![
+            FakeTurn::Lines(first.into_iter().map(str::to_owned).collect()),
+            FakeTurn::Lines(vec![r#"done "checked""#.into()]),
+        ]));
+        let exec = Arc::new(FakeExecutor::new());
+        let agent = Agent::with_runner(
+            AgentConfig::default(),
+            Arc::new(FakeScreen),
+            exec.clone(),
+            Arc::new(FakeGate::new(true)),
+            runner.clone(),
+        );
+        let (tx, _rx) = mpsc::unbounded_channel();
+        assert_eq!(
+            agent.run(task, tx, CancellationToken::new()).await.unwrap(),
+            "checked"
+        );
+        assert_eq!(runner.seen().len(), 2);
+        assert_eq!(exec.commands(), expected);
+    }
+}
+
+#[test]
+fn preserve_literal_and_unrelated_links() {
+    for url in [
+        "https://www.youtube.com/feed/trending",
+        "https://charts.youtube.com",
+        "https://example.org/feed/trending",
+    ] {
+        let cmd = Command::Url { url: url.into() };
+        assert_eq!(
+            resolve_destination(cmd.clone(), &format!("Open {url}")),
+            cmd
+        );
+        assert_eq!(resolve_destination(cmd.clone(), "Open a video"), cmd);
+    }
+}

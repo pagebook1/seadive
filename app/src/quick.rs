@@ -67,7 +67,8 @@ fn page(name: &str) -> Option<&'static str> {
         "github notifications" => "github.com/notifications",
         "github issues" => "github.com/issues",
         "github pull requests" => "github.com/pulls",
-        "youtube trending" | "youtube charts" | "youtube trending videos" => "charts.youtube.com",
+        "youtube charts" => "charts.youtube.com",
+        "youtube trending" | "youtube trending videos" => "charts.youtube.com/charts/TrendingVideos",
         "youtube subscriptions" => "www.youtube.com/feed/subscriptions",
         "youtube history" => "www.youtube.com/feed/history",
         "youtube watch later" => "www.youtube.com/playlist?list=WL",
@@ -308,13 +309,16 @@ fn needs_context(lower: &str) -> bool {
 fn search(destination: Site, query: &str) -> Option<Quick> {
     let query = query.trim();
     let lower = query.to_ascii_lowercase();
+    if destination.host == "www.youtube.com" && lower == "charts" {
+        return Some(Quick::Url("https://charts.youtube.com".into()));
+    }
     // YouTube retired /feed/trending. Keep specific topics as exact searches.
     if destination.host == "www.youtube.com"
         && matches!(lower.strip_prefix("the ").unwrap_or(&lower),
             "trending" | "trending videos" | "videos trending" | "trending videos today"
             | "trending videos right now" | "what's trending" | "what’s trending"
-            | "what is trending" | "top trending videos" | "charts") {
-        return Some(Quick::Url("https://charts.youtube.com".into()));
+            | "what is trending" | "top trending videos") {
+        return Some(Quick::Url("https://charts.youtube.com/charts/TrendingVideos".into()));
     }
     if query.is_empty()
         || matches!(

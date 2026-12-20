@@ -39,6 +39,24 @@ fn design_edit(task: &str) -> bool {
         && (!has(&["brainstorm"]) || lower.contains("and create") || lower.contains("and make"))
 }
 
+// Keep multi-step requests consistent with the direct YouTube shortcut.
+// Exact, explicitly supplied URLs remain literal.
+const TRENDING: &str = "https://charts.youtube.com/charts/TrendingVideos";
+
+fn resolve_destination(cmd: Command, task: &str) -> Command {
+    if let Command::Url { url } = &cmd {
+        let lower = task.to_ascii_lowercase();
+        if matches!(url.trim_end_matches('/'), "https://www.youtube.com/feed/trending"
+            | "https://youtube.com/feed/trending" | "https://charts.youtube.com")
+            && lower.contains("youtube") && lower.contains("trending")
+            && !lower.contains("/feed/trending") && !lower.contains("charts.youtube.com")
+        {
+            return Command::Url { url: TRENDING.into() };
+        }
+    }
+    cmd
+}
+
 pub(crate) struct TurnRequest {
     pub model: String,
     pub task: String,
@@ -282,6 +300,7 @@ impl Agent {
             let mut commands_in_turn: u32 = 0;
             let mut last_action: Option<Instant> = None;
             let mut launched = false;
+            let mut chart_opened = false;
             let mut interrupted_by_update = false;
             let mut refresh_requested = false;
 
@@ -310,12 +329,22 @@ impl Agent {
                     break;
                 };
 
-                let (parsed_cmds, _ignored) = parse_reply(&line);
+                let (parsed_cmds, ignored) = parse_reply(&line);
+                // A skipped focus action makes subsequent selection/typing unsafe.
+                if ignored.iter().any(|s| matches!(s.trim_start_matches('`').split_whitespace().next(),
+                    Some("triple_click" | "double_click" | "right_click" | "click" | "double" | "press"))) {
+                    reminder = Some("Invalid focus command. No subsequent keys were sent. Use click X Y, then key cmd+a to select an existing field.".into());
+                    turn_interrupt.cancel();
+                    drop(line_rx);
+                    refresh_requested = true;
+                    break 'turn_lines;
+                }
                 if parsed_cmds.is_empty() {
                     continue;
                 }
 
                 for cmd in parsed_cmds {
+                    let cmd = resolve_destination(cmd, task);
                     // A launch changes the foreground target asynchronously. Never send
                     // input or reuse element IDs from the old frame, even after a wait.
                     let needs_target = !matches!(
@@ -327,7 +356,7 @@ impl Agent {
                             | Command::Done { .. }
                             | Command::Ask { .. }
                     );
-                    if (launched && needs_target)
+                    if chart_opened || (launched && needs_target)
                         || (commands_in_turn >= MAX_BATCH_COMMANDS
                             && !matches!(cmd, Command::Done { .. } | Command::Ask { .. }))
                     {
@@ -544,6 +573,7 @@ impl Agent {
                                         | Command::Double { .. } | Command::Drag { .. }
                                         | Command::Press { .. } | Command::Type { .. } | Command::Key { .. });
                                     last_action = Some(Instant::now());
+                                    chart_opened = matches!(&action_cmd, Command::Url {url} if url.trim_end_matches('/') == TRENDING);
                                     launched |= matches!(
                                         action_cmd,
                                         Command::Open { .. } | Command::Url { .. }

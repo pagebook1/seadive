@@ -8,13 +8,11 @@ Seadive is an independent, open-source alternative to Skydive for macOS. Type a 
 
 Open **Permissions & Setup** from the menu bar or **Settings → Review Setup**. The checklist opens automatically on first launch. You can finish later and return without resetting permissions.
 
-1. Open **Accessibility** and **Screen Recording**. Turn on Seadive in each list. If it is missing, drag the app icon from the floating panel into the list where supported. You can also click **+** and select the installed Seadive.app. **Show in Finder** locates that exact copy. Restart Seadive if macOS asks.
-2. Choose **Allow** for Microphone and Speech Recognition to enable voice. After a denial, use **Settings** to change access. Input Monitoring is optional for the global double-Escape stop shortcut.
-3. Check **Claude Code CLI**. If missing, use the installation guide. Run `claude auth login` in Terminal to sign in, then choose **Check sign-in**. Desktop control uses Sonnet 5.5 by default and can send screenshots to Claude. Direct shortcuts work without a Claude account.
+For a first test, choose **Finish later**, then **New task** from the menu bar and type `Launch Calculator`. Direct shortcuts work without a Claude account. Return to setup to enable the features you want.
 
-Drag requires a bundled .app. A development executable can still request permission via macOS.
-
-When Chrome is selected or is the default browser, Seadive can reuse its active normal tab for the same host or a blank page. macOS may ask for Automation permission. Select **System Settings → Privacy & Security → Automation** to manage it. Say “In the current Chrome tab, go to GitHub” to switch sites in place. If no suitable tab is available, this explicit request stops. Use “In a new Chrome tab, go to GitHub” for a separate tab. “In Chrome, search for jackets” uses the visible page through the desktop planner.
+1. **Desktop control** needs Accessibility for input and Screen Recording to see the screen. Open each list from setup and turn on Seadive. If it’s missing, drag the icon from the setup panel into the list where supported. This native drag offers the running `Seadive.app` bundle. You can also choose **Show in Finder** to locate that copy and add it with **+**. Click **Check again** and restart if macOS asks. A bare `cargo run` executable can request permissions but has no app bundle to drag.
+2. **Voice** needs Microphone and Speech Recognition. Choose **Allow** for both. After a denial, use **Settings** to change access. Input Monitoring is optional for the global double-Escape stop shortcut.
+3. **Planning** uses the signed-in Claude Code CLI. Choose **Install guide** if it’s missing, run `claude auth login` in Terminal, then choose **Check sign-in**. Settings defaults to Sonnet 5.5 and also offers Haiku 5.5 and Opus 5.5. Sign-in alone doesn’t guarantee your account can use the selected model. Planned tasks can send screenshots to Claude.
 
 ## Try it
 
@@ -24,12 +22,26 @@ When Chrome is selected or is the default browser, Seadive can reuse its active 
 | `Open GitHub rust-lang/rust` | Opens the repository directly |
 | `Open Chrome and go to YouTube and search for ocean waves` | Opens one results URL in Chrome |
 | `Search Google Maps for Central Park` | Opens a map search |
-| `Go to YouTube and look for the trending videos` | Opens [YouTube Charts](https://charts.youtube.com/) for category rankings. A topic such as “trending fishing videos” stays a search. |
+| `Go to YouTube and look for the trending videos` | Opens the regional [Trending Music Videos chart](https://charts.youtube.com/charts/TrendingVideos). This ranking covers music videos only. A topic such as “trending fishing videos” stays a search. |
 | `Open Gmail drafts` | Opens the drafts view |
 | `Launch Calculator` | Opens the app through macOS |
 | `Look up tide times in Santa Cruz` | Opens a Google search |
 
 Choose **New task** from the menu bar for typed input. Tap **Option + Space** to toggle live listening or hold it for push-to-talk. You can change the shortcut in Settings. Use **Stop** or press Escape twice to interrupt desktop automation. A link already handed to your browser cannot be recalled.
+
+### Choose a Chrome tab
+
+When you specify Chrome or it’s your default browser, Seadive can reuse the active tab in a normal window for a blank page or the same host. macOS may prompt for Automation access. You can review it under **System Settings → Privacy & Security → Automation**.
+
+| Request | Behavior |
+| --- | --- |
+| `In the current Chrome tab, search YouTube for dolphins` | Can replace a different site. Stops if there’s no eligible tab. |
+| `Use a new Chrome tab to search YouTube for dolphins` | Opens the results separately. |
+| `In Chrome, search for dolphins` | Leaves the site unspecified, so the planner tries the visible page’s search controls. |
+
+### Make an edit in an open document
+
+Try this on a disposable copy. With three designs visible in an editor, ask `In Google Chrome, create another design variation`. The planner is instructed to preserve the originals, create a distinct fourth design in the same document and verify the change. Review the result yourself before saving or sharing. For ideas only, ask `How do I create a fourth design?`
 
 ## Build from source
 
@@ -38,11 +50,21 @@ Use a Mac with Xcode command line tools and stable Rust. The app targets macOS 1
 ```sh
 git clone https://github.com/pagebook1/seadive.git
 cd seadive
-cargo test --workspace --locked
 cargo run --locked -p updraft-app
 ```
 
 The internal crate names and data directory retain the original Updraft name for compatibility. This is a development build. Review the source before granting permissions. For planned tasks install Claude Code and sign in separately. Seadive does not need an API key.
+
+### Run the checks
+
+Run the Rust suite from the project root with Python 3 available for helper client tests. The setup UI tests use Node.js and simulate permission changes without prompting macOS.
+
+```sh
+cargo test --workspace --locked
+node --test tests/onboarding.js
+```
+
+To check the native drag manually, launch a bundled copy, open **Permissions & Setup**, and drag the icon over a supported permission list. You can cancel the drag with Escape. The simulated tests don’t exercise AppKit or change system permissions.
 
 ## Short-term memory
 
@@ -50,7 +72,7 @@ Try “Go to my GitHub profile ocean-user and search for Seadive”, then “Sea
 
 Successful direct launches can supply one recent destination per site, up to 12 sites. The GitHub username comes from an explicit profile command. Both expire after 15 minutes and reset on quit. Say or type “clear task memory” to forget them immediately. Deleting a history entry or clearing history also resets this context. Clearing memory leaves saved history and pronunciation files intact. Seadive does not resume arbitrary desktop workflows or inspect which browser account is signed in.
 
-## Voice and privacy
+## Voice setup
 
 On macOS 26 or later, English push-to-talk can use Apple’s free on-device SpeechTranscriber. To enable it in a local debug build, run the following after building the app. Installation may download English speech assets from Apple.
 
@@ -68,7 +90,13 @@ Apple Speech processes dictation on device when supported. Seadive corrects comm
 {"ocean v2": "ocean_v2"}
 ```
 
-Aliases apply to exact spoken GitHub search terms only. Use fictional names in bug reports. A direct search sends the query to the selected site through your browser. History and optional thumbnails stay in the local data directory. Planned tasks can transmit screenshots and instructions to Claude, and Accessibility permission allows keyboard and pointer input. Keep sensitive windows closed and confirmations enabled.
+Repository aliases apply to exact spoken GitHub search terms only. Use fictional names in bug reports.
+
+## Privacy and desktop control
+
+A direct search sends the query to the selected site through your browser. History and optional thumbnails stay in the local data directory. Planned tasks can transmit screenshots and instructions to Claude, and Accessibility permission allows keyboard and pointer input. Keep sensitive windows closed and confirmations enabled.
+
+## Test voice routing
 
 For a local speech test, supply a 16 kHz mono 16-bit PCM WAV of a GitHub search. The test checks the destination without opening a browser by default.
 

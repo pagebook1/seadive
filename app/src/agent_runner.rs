@@ -502,8 +502,8 @@ async fn run_quick(
             step(StepStatus::Done);
             let summary = match &cmd {
                 Command::Open { app } => format!("Opened {app}"),
-                Command::Url { url } if url == "https://charts.youtube.com" =>
-                    "Sent YouTube Charts to your browser. Trends are listed by category.".into(),
+                Command::Url { url } if url == "https://charts.youtube.com/charts/TrendingVideos" =>
+                    "Sent YouTube’s regional Trending Music Videos chart to your browser.".into(),
                 _ => format!("Sent the link to {}", browser.unwrap_or("your browser")),
             };
             (

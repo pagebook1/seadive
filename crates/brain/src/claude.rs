@@ -516,6 +516,7 @@ pub(crate) fn build_user_message_json(req: &TurnRequest) -> anyhow::Result<Strin
         req.frame.width, req.frame.height
     ));
 
+    text.push_str("\nRespond in Seadive command lines only. The desktop executor carries out your commands. Use click X Y for visible controls, then inspect the next frame. No commentary outside commands.");
     let encoded_image = base64::engine::general_purpose::STANDARD.encode(&req.frame.image);
 
     let payload = json!({
